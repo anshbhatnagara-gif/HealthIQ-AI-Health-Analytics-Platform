@@ -1,0 +1,604 @@
+:root {
+    --healthiq-blue: #246bfd;
+    --healthiq-blue-dark: #1557c7;
+    --healthiq-teal: #20a89a;
+    --healthiq-ink: #17233c;
+    --healthiq-muted: #667085;
+    --healthiq-border: #dfe7f1;
+    --healthiq-error: #b42318;
+    --healthiq-error-bg: #fff1f0;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--healthiq-ink);
+    background:
+        radial-gradient(circle at top right, rgba(32, 168, 154, 0.12), transparent 28rem),
+        linear-gradient(135deg, #f7fbff 0%, #eef5fb 100%);
+    font-family: Inter, "Segoe UI", Arial, sans-serif;
+}
+
+.site-header {
+    height: 72px;
+    display: flex;
+    align-items: center;
+    padding: 0 5vw;
+}
+
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--healthiq-ink);
+    font-size: 20px;
+    font-weight: 750;
+    text-decoration: none;
+}
+
+.brand-mark {
+    width: 38px;
+    height: 38px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 12px;
+    color: white;
+    background: linear-gradient(135deg, var(--healthiq-blue), var(--healthiq-teal));
+    box-shadow: 0 8px 20px rgba(36, 107, 253, 0.18);
+}
+
+.auth-layout {
+    min-height: calc(100vh - 72px);
+    display: grid;
+    place-items: center;
+    padding: 24px;
+}
+
+.auth-card {
+    width: min(100%, 440px);
+    border: 1px solid rgba(223, 231, 241, 0.9);
+    border-radius: 24px;
+    padding: 38px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 24px 70px rgba(38, 73, 112, 0.13);
+}
+
+.auth-card-wide {
+    width: min(100%, 500px);
+}
+
+.auth-heading {
+    margin-bottom: 28px;
+}
+
+.auth-heading h1,
+.dashboard-header h1,
+.auth-error-card h1 {
+    margin: 6px 0 8px;
+    font-size: clamp(28px, 5vw, 38px);
+    line-height: 1.08;
+}
+
+.auth-heading p,
+.auth-error-card p {
+    margin: 0;
+    color: var(--healthiq-muted);
+}
+
+.eyebrow {
+    color: var(--healthiq-teal) !important;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.form-group {
+    margin-bottom: 18px;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 8px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.form-group input {
+    width: 100%;
+    height: 48px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 12px;
+    padding: 0 14px;
+    color: var(--healthiq-ink);
+    background: white;
+    outline: none;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.form-group input:focus {
+    border-color: var(--healthiq-blue);
+    box-shadow: 0 0 0 4px rgba(36, 107, 253, 0.11);
+}
+
+.password-field {
+    position: relative;
+}
+
+.password-field input {
+    padding-right: 68px;
+}
+
+.password-toggle {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    color: var(--healthiq-blue-dark);
+    background: transparent;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 14px 0;
+    color: var(--healthiq-muted);
+    font-size: 14px;
+}
+
+.check-row input {
+    margin-top: 2px;
+    accent-color: var(--healthiq-blue);
+}
+
+.primary-button {
+    width: 100%;
+    min-height: 48px;
+    border: 0;
+    border-radius: 12px;
+    display: inline-grid;
+    place-items: center;
+    margin-top: 8px;
+    color: white;
+    background: linear-gradient(135deg, var(--healthiq-blue), var(--healthiq-blue-dark));
+    box-shadow: 0 12px 24px rgba(36, 107, 253, 0.19);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 800;
+    text-decoration: none;
+}
+
+.primary-button-link {
+    margin-top: 24px;
+}
+
+.auth-links {
+    margin-top: 20px;
+    text-align: center;
+    color: var(--healthiq-muted);
+    font-size: 14px;
+}
+
+.auth-links a,
+.check-row a {
+    color: var(--healthiq-blue-dark);
+    font-weight: 700;
+}
+
+.form-errors,
+.message-error {
+    border: 1px solid #fecaca;
+    border-radius: 12px;
+    margin-bottom: 18px;
+    padding: 12px 14px;
+    color: var(--healthiq-error);
+    background: var(--healthiq-error-bg);
+}
+
+.form-errors p,
+.field-error {
+    margin: 2px 0;
+}
+
+.field-error {
+    color: var(--healthiq-error);
+    font-size: 13px;
+}
+
+.message-stack {
+    position: fixed;
+    top: 84px;
+    right: 24px;
+    z-index: 10;
+}
+
+.message {
+    max-width: 360px;
+    border-radius: 12px;
+    padding: 14px 16px;
+    color: #1557c7;
+    background: white;
+    box-shadow: 0 10px 30px rgba(38, 73, 112, 0.15);
+}
+
+.dashboard-shell {
+    min-height: calc(100vh - 72px);
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    max-width: 1180px;
+    margin: 0 auto 24px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 24px;
+    overflow: hidden;
+    background: white;
+}
+
+.dashboard-sidebar {
+    display: flex;
+    flex-direction: column;
+    padding: 24px;
+    background: #f8fbff;
+    border-right: 1px solid var(--healthiq-border);
+}
+
+.brand-dashboard {
+    margin-bottom: 32px;
+}
+
+.dashboard-sidebar nav {
+    flex: 1;
+}
+
+.dashboard-sidebar nav a {
+    display: block;
+    border-radius: 10px;
+    padding: 12px;
+    color: var(--healthiq-blue-dark);
+    background: rgba(36, 107, 253, 0.08);
+    text-decoration: none;
+    font-weight: 700;
+}
+
+.logout-button {
+    width: 100%;
+    min-height: 42px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    background: white;
+    color: var(--healthiq-ink);
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.dashboard-content {
+    padding: 34px;
+}
+
+.dashboard-header {
+    margin-bottom: 28px;
+}
+
+.dashboard-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.metric-card {
+    min-height: 160px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 16px;
+    padding: 20px;
+    background: linear-gradient(135deg, white, #f7fbff);
+}
+
+.metric-card p,
+.metric-card span {
+    color: var(--healthiq-muted);
+}
+
+.metric-card strong {
+    display: block;
+    margin: 18px 0;
+    color: var(--healthiq-blue-dark);
+    font-size: 24px;
+}
+
+.auth-error-card {
+    text-align: center;
+}
+
+.settings-layout {
+    min-height: calc(100vh - 72px);
+    width: min(1120px, calc(100% - 48px));
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 24px;
+    margin: 0 auto 24px;
+}
+
+.settings-sidebar,
+.settings-card {
+    border: 1px solid var(--healthiq-border);
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.96);
+}
+
+.settings-sidebar {
+    align-self: start;
+    padding: 20px;
+}
+
+.settings-sidebar nav {
+    display: grid;
+    gap: 8px;
+}
+
+.settings-sidebar nav a {
+    border-radius: 10px;
+    padding: 12px;
+    color: var(--healthiq-muted);
+    text-decoration: none;
+    font-weight: 700;
+}
+
+.settings-sidebar nav a.settings-nav-active {
+    color: var(--healthiq-blue-dark);
+    background: rgba(36, 107, 253, 0.08);
+}
+
+.settings-avatar {
+    width: 72px;
+    height: 72px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 20px;
+    border-radius: 50%;
+    overflow: hidden;
+    color: white;
+    background: linear-gradient(135deg, var(--healthiq-blue), var(--healthiq-teal));
+    font-size: 26px;
+    font-weight: 800;
+}
+
+.settings-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.settings-card {
+    padding: 32px;
+}
+
+.settings-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 24px;
+}
+
+.settings-header h1,
+.settings-section h2 {
+    margin: 6px 0;
+}
+
+.profile-details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.profile-details div {
+    border: 1px solid var(--healthiq-border);
+    border-radius: 14px;
+    padding: 16px;
+}
+
+.profile-details dt {
+    color: var(--healthiq-muted);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.profile-details dd {
+    margin: 8px 0 0;
+    color: var(--healthiq-ink);
+    font-weight: 700;
+}
+
+.profile-details-compact {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.status-verified {
+    color: #087f5b;
+}
+
+.status-pending {
+    color: #b54708;
+}
+
+.settings-section {
+    border-top: 1px solid var(--healthiq-border);
+    margin-top: 24px;
+    padding-top: 24px;
+}
+
+.settings-section p {
+    color: var(--healthiq-muted);
+}
+
+.secondary-button,
+.danger-button {
+    min-height: 42px;
+    display: inline-grid;
+    place-items: center;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 0 16px;
+    color: var(--healthiq-blue-dark);
+    background: white;
+    font: inherit;
+    font-weight: 800;
+    text-decoration: none;
+}
+
+.danger-button {
+    color: var(--healthiq-error);
+    cursor: pointer;
+}
+
+.compact-button {
+    width: auto;
+    min-width: 160px;
+    padding: 0 18px;
+}
+
+.form-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.field-help {
+    margin: 7px 0 0;
+    color: var(--healthiq-muted);
+    font-size: 13px;
+}
+
+.health-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 16px;
+}
+
+.health-form-grid .full-width {
+    grid-column: 1 / -1;
+}
+
+.health-form-grid select,
+.health-form-grid textarea,
+.health-form-grid input[type="date"],
+.health-form-grid input[type="number"] {
+    width: 100%;
+    min-height: 48px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 12px;
+    padding: 10px 14px;
+    color: var(--healthiq-ink);
+    background: white;
+}
+
+.health-form-grid textarea {
+    min-height: 88px;
+    resize: vertical;
+}
+
+@media (max-width: 760px) {
+    .site-header {
+        height: 64px;
+    }
+
+    .auth-layout {
+        min-height: calc(100vh - 64px);
+        align-items: start;
+        padding: 12px;
+    }
+
+    .auth-card {
+        border-radius: 18px;
+        padding: 24px 20px;
+    }
+
+    .dashboard-shell {
+        min-height: calc(100vh - 64px);
+        grid-template-columns: 1fr;
+        margin: 0;
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
+    }
+
+    .dashboard-sidebar {
+        border-right: 0;
+        border-bottom: 1px solid var(--healthiq-border);
+    }
+
+    .brand-dashboard {
+        margin-bottom: 16px;
+    }
+
+    .dashboard-sidebar nav {
+        margin-bottom: 16px;
+    }
+
+    .dashboard-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .dashboard-content {
+        padding: 24px 20px;
+    }
+
+    .settings-layout {
+        width: 100%;
+        grid-template-columns: 1fr;
+        gap: 12px;
+        margin: 0;
+        padding: 12px;
+    }
+
+    .settings-sidebar {
+        border-radius: 14px;
+    }
+
+    .settings-sidebar nav {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .settings-avatar {
+        width: 56px;
+        height: 56px;
+        margin-bottom: 12px;
+    }
+
+    .settings-card {
+        padding: 24px 20px;
+        border-radius: 14px;
+    }
+
+    .settings-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .profile-details,
+    .profile-details-compact {
+        grid-template-columns: 1fr;
+    }
+
+    .health-form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .form-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .compact-button,
+    .secondary-button {
+        width: 100%;
+    }
+}

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="dashboard-shell">
+    <aside class="dashboard-sidebar">
+        <div class="brand brand-dashboard">
+            <span class="brand-mark" aria-hidden="true">H</span>
+            <span>HealthIQ</span>
+        </div>
+        <nav aria-label="Dashboard navigation">
+            <a class="nav-active" href="{% url 'accounts:dashboard' %}">Overview</a>
+            <a href="{% url 'health_profiles:detail' %}">Health profile</a>
+            <a href="{% url 'accounts:profile' %}">Profile</a>
+            <a href="{% url 'accounts:account-settings' %}">Account settings</a>
+        </nav>
+        <form method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}
+            <button class="logout-button" type="submit">Sign out</button>
+        </form>
+    </aside>
+
+    <div class="dashboard-content">
+        <header class="dashboard-header">
+            <div>
+                <p class="eyebrow">Dashboard</p>
+                <h1>Welcome{% if user.full_name %}, {{ user.full_name }}{% endif %}</h1>
+            </div>
+        </header>
+
+        <div class="dashboard-grid">
+            <article class="metric-card">
+                <p>Health records</p>
+                <strong>0</strong>
+                <span>Ready for future insights</span>
+            </article>
+            <article class="metric-card">
+                <p>Reports</p>
+                <strong>0</strong>
+                <span>Analysis reports will appear here</span>
+            </article>
+            <article class="metric-card">
+                <p>Account status</p>
+                <strong>{% if user.emailaddress_set.first.verified %}Verified{% else %}Verification pending{% endif %}</strong>
+                <span>Email security status</span>
+            </article>
+        </div>
+    </div>
+</section>
+{% endblock %}

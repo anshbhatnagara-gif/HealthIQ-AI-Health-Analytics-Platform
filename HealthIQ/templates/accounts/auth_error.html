@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Authentication error | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card auth-error-card" role="alert">
+        <p class="eyebrow">Authentication</p>
+        <h1>We could not complete that request</h1>
+        <p>{{ error_message|default:"Please check the details and try again." }}</p>
+        <a class="primary-button primary-button-link" href="{% url 'login' %}">Return to sign in</a>
+    </div>
+</section>
+{% endblock %}

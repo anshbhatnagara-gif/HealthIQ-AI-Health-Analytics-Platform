@@ -1,0 +1,32 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}HealthIQ{% endblock %}</title>
+    <meta name="description" content="HealthIQ secure health analytics platform">
+    <link rel="stylesheet" href="{% static 'css/auth.css' %}">
+</head>
+<body>
+    <header class="site-header">
+        <a class="brand" href="/" aria-label="HealthIQ home">
+            <span class="brand-mark" aria-hidden="true">H</span>
+            <span>HealthIQ</span>
+        </a>
+    </header>
+
+    <main>
+        {% if messages %}
+            <div class="message-stack" role="status" aria-live="polite">
+                {% for message in messages %}
+                    <div class="message message-{{ message.tags }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+        {% block content %}{% endblock %}
+    </main>
+
+    <script src="{% static 'js/auth.js' %}"></script>
+</body>
+</html>

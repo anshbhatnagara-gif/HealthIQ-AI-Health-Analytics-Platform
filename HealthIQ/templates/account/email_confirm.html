@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm email | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card auth-error-card">
+        {% if confirmation %}
+            <p class="eyebrow">Email verification</p>
+            <h1>Confirm your email address</h1>
+            <p>Confirm <strong>{{ confirmation.email_address.email }}</strong> to finish securing your account.</p>
+            {% if can_confirm %}
+                <form method="post" action="{{ action_url|default:request.path }}">
+                    {% csrf_token %}
+                    {{ redirect_field }}
+                    <button class="primary-button" type="submit">Confirm email</button>
+                </form>
+            {% else %}
+                <p>This email is already linked to another account.</p>
+            {% endif %}
+        {% else %}
+            <p class="eyebrow">Verification unavailable</p>
+            <h1>This verification link is invalid or expired</h1>
+            <p>Request a new verification email and try again.</p>
+            {% if user.is_authenticated %}
+                <form method="post" action="{% url 'accounts:resend-verification' %}">
+                    {% csrf_token %}
+                    <button class="primary-button" type="submit">Send a new verification email</button>
+                </form>
+            {% else %}
+                <a class="primary-button primary-button-link" href="{% url 'login' %}">Return to sign in</a>
+            {% endif %}
+        {% endif %}
+    </div>
+</section>
+{% endblock %}

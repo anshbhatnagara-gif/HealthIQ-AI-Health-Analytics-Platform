@@ -1,0 +1,7 @@
+{% load i18n %}{% autoescape off %}HealthIQ — Verify your email
+
+{% blocktrans %}Thank you for creating your HealthIQ account. Confirm your email address to complete account setup:{% endblocktrans %}
+
+{{ activate_url }}
+
+{% blocktrans %}If you did not create this account, you can safely ignore this email.{% endblocktrans %}{% endautoescape %}

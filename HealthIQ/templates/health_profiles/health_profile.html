@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+
+{% block title %}Health Profile | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="settings-layout">
+    <aside class="settings-sidebar" aria-label="Health profile navigation">
+        <nav>
+            <a class="settings-nav-active" href="{% url 'health_profiles:detail' %}">Health profile</a>
+            <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
+            <a href="{% url 'accounts:profile' %}">Account profile</a>
+        </nav>
+    </aside>
+
+    <div class="settings-card">
+        <header class="settings-header">
+            <div>
+                <p class="eyebrow">Private health information</p>
+                <h1>Health profile</h1>
+            </div>
+            <a class="secondary-button" href="{% url 'health_profiles:edit' %}">Edit health profile</a>
+        </header>
+
+        {% if not profile.is_complete %}
+            <div class="form-errors" role="status">
+                <p>Your health profile is incomplete. Add the missing core details to keep it up to date.</p>
+            </div>
+        {% endif %}
+
+        <dl class="profile-details">
+            <div>
+                <dt>Date of birth</dt>
+                <dd>{{ profile.date_of_birth|date:"F j, Y"|default:"Not provided" }}</dd>
+            </div>
+            <div>
+                <dt>Gender</dt>
+                <dd>{{ profile.get_gender_display|default:"Not provided" }}</dd>
+            </div>
+            <div>
+                <dt>Height</dt>
+                <dd>{% if profile.height_cm %}{{ profile.height_cm }} cm{% else %}Not provided{% endif %}</dd>
+            </div>
+            <div>
+                <dt>Weight</dt>
+                <dd>{% if profile.weight_kg %}{{ profile.weight_kg }} kg{% else %}Not provided{% endif %}</dd>
+            </div>
+            <div>
+                <dt>Blood group</dt>
+                <dd>{{ profile.get_blood_group_display|default:"Not provided" }}</dd>
+            </div>
+            <div>
+                <dt>BMI</dt>
+                <dd>{% if profile.bmi %}{{ profile.bmi }}<span class="field-help"> Informational screening metric, not a diagnosis</span>{% else %}Unavailable{% endif %}</dd>
+            </div>
+        </dl>
+
+        <div class="settings-section">
+            <h2>Optional basic health information</h2>
+            <dl class="profile-details profile-details-compact">
+                <div>
+                    <dt>Allergies</dt>
+                    <dd>{{ profile.allergies|default:"Not provided" }}</dd>
+                </div>
+                <div>
+                    <dt>Medical conditions</dt>
+                    <dd>{{ profile.medical_conditions|default:"Not provided" }}</dd>
+                </div>
+                <div>
+                    <dt>Medications</dt>
+                    <dd>{{ profile.medications|default:"Not provided" }}</dd>
+                </div>
+            </dl>
+        </div>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}Verify your email | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card auth-error-card">
+        <p class="eyebrow">Check your inbox</p>
+        <h1>Verify your email address</h1>
+        <p>We sent a verification link to your email address. Follow it to activate your HealthIQ account.</p>
+        {% if user.is_authenticated %}
+            <form method="post" action="{% url 'accounts:resend-verification' %}">
+                {% csrf_token %}
+                <button class="primary-button" type="submit">Send verification email again</button>
+            </form>
+        {% else %}
+            <a class="primary-button primary-button-link" href="{% url 'login' %}">Return to sign in</a>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}

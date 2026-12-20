@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Profile | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="settings-layout">
+    <aside class="settings-sidebar" aria-label="Account navigation">
+        <div class="settings-avatar" aria-hidden="true">
+            {% if user.profile_photo %}
+                <img src="{{ user.profile_photo.url }}" alt="">
+            {% else %}
+                {{ user.full_name|default:user.email|first|upper }}
+            {% endif %}
+        </div>
+        <nav>
+            <a class="settings-nav-active" href="{% url 'accounts:profile' %}">Profile</a>
+            <a href="{% url 'accounts:account-settings' %}">Account settings</a>
+        </nav>
+    </aside>
+
+    <div class="settings-card">
+        <header class="settings-header">
+            <div>
+                <p class="eyebrow">Personal information</p>
+                <h1>Your profile</h1>
+            </div>
+            <a class="secondary-button" href="{% url 'accounts:edit-profile' %}">Edit profile</a>
+        </header>
+
+        <dl class="profile-details">
+            <div>
+                <dt>Full name</dt>
+                <dd>{{ user.full_name|default:"Not provided" }}</dd>
+            </div>
+            <div>
+                <dt>Email address</dt>
+                <dd>{{ profile_email }}</dd>
+            </div>
+            <div>
+                <dt>Email status</dt>
+                <dd>{% if email_verified %}<span class="status-verified">Verified</span>{% else %}<span class="status-pending">Verification pending</span>{% endif %}</dd>
+            </div>
+            <div>
+                <dt>Member since</dt>
+                <dd>{{ user.date_joined|date:"F j, Y" }}</dd>
+            </div>
+        </dl>
+    </div>
+</section>
+{% endblock %}

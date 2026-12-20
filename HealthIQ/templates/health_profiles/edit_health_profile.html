@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}Edit Health Profile | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="settings-layout">
+    <aside class="settings-sidebar" aria-label="Health profile navigation">
+        <nav>
+            <a href="{% url 'health_profiles:detail' %}">Health profile</a>
+            <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
+        </nav>
+    </aside>
+
+    <div class="settings-card">
+        <header class="settings-header">
+            <div>
+                <p class="eyebrow">Private health information</p>
+                <h1>Edit health profile</h1>
+            </div>
+        </header>
+
+        <form method="post" novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+                <div class="form-errors" role="alert">
+                    {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+                </div>
+            {% endif %}
+
+            <div class="health-form-grid">
+                {% for field in form %}
+                    <div class="form-group {% if field.name == 'allergies' or field.name == 'medical_conditions' or field.name == 'medications' %}full-width{% endif %}">
+                        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {{ field }}
+                        {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+                    </div>
+                {% endfor %}
+            </div>
+
+            <p class="field-help">BMI is calculated only when valid height and weight values are provided.</p>
+            <div class="form-actions">
+                <button class="primary-button compact-button" type="submit">Save health profile</button>
+                <a class="secondary-button" href="{% url 'health_profiles:detail' %}">Cancel</a>
+            </div>
+        </form>
+    </div>
+</section>
+{% endblock %}

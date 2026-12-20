@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Email verified | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card auth-error-card">
+        <p class="eyebrow">Email verified</p>
+        <h1>Your email address is confirmed</h1>
+        <p>Your HealthIQ account is now ready for secure sign-in.</p>
+        <a class="primary-button primary-button-link" href="{% url 'login' %}">Continue to sign in</a>
+    </div>
+</section>
+{% endblock %}

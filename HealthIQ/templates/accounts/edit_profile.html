@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+
+{% block title %}Edit profile | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="settings-layout">
+    <aside class="settings-sidebar" aria-label="Account navigation">
+        <div class="settings-avatar" aria-hidden="true">
+            {% if user.profile_photo %}
+                <img src="{{ user.profile_photo.url }}" alt="">
+            {% else %}
+                {{ user.full_name|default:user.email|first|upper }}
+            {% endif %}
+        </div>
+        <nav>
+            <a class="settings-nav-active" href="{% url 'accounts:profile' %}">Profile</a>
+            <a href="{% url 'accounts:account-settings' %}">Account settings</a>
+        </nav>
+    </aside>
+
+    <div class="settings-card">
+        <header class="settings-header">
+            <div>
+                <p class="eyebrow">Personal information</p>
+                <h1>Edit profile</h1>
+            </div>
+        </header>
+
+        <form method="post" enctype="multipart/form-data" novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+                <div class="form-errors" role="alert">
+                    {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+                </div>
+            {% endif %}
+
+            <div class="form-group">
+                <label for="{{ form.full_name.id_for_label }}">Full name</label>
+                {{ form.full_name }}
+                {% for error in form.full_name.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+            </div>
+
+            <div class="form-group">
+                <label for="{{ form.profile_photo.id_for_label }}">Profile photo</label>
+                {{ form.profile_photo }}
+                <p class="field-help">JPEG, PNG, or WebP. Maximum size: 5 MB.</p>
+                {% for error in form.profile_photo.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+            </div>
+
+            <div class="form-actions">
+                <button class="primary-button compact-button" type="submit">Save changes</button>
+                <a class="secondary-button" href="{% url 'accounts:profile' %}">Cancel</a>
+            </div>
+        </form>
+    </div>
+</section>
+{% endblock %}

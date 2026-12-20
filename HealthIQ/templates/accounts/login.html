@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block title %}Sign in | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card">
+        <div class="auth-heading">
+            <p class="eyebrow">Welcome back</p>
+            <h1>Sign in to HealthIQ</h1>
+            <p>Access your health insights securely.</p>
+        </div>
+
+        <form method="post" action="{% url 'login' %}" novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+                <div class="form-errors" role="alert">
+                    {% for error in form.non_field_errors %}
+                        <p>{{ error }}</p>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <div class="form-group">
+                <label for="{{ form.login.id_for_label }}">Email address</label>
+                {{ form.login }}
+                {% for error in form.login.errors %}
+                    <p class="field-error">{{ error }}</p>
+                {% endfor %}
+            </div>
+
+            <div class="form-group">
+                <label for="{{ form.password.id_for_label }}">Password</label>
+                <div class="password-field">
+                    {{ form.password }}
+                    <button class="password-toggle" type="button" data-password-toggle aria-label="Show password">Show</button>
+                </div>
+                {% for error in form.password.errors %}
+                    <p class="field-error">{{ error }}</p>
+                {% endfor %}
+            </div>
+
+            {% if form.remember %}
+                <label class="check-row">
+                    {{ form.remember }}
+                    <span>Remember me</span>
+                </label>
+            {% endif %}
+
+            <button class="primary-button" type="submit">Sign in</button>
+        </form>
+
+        <div class="auth-links">
+            <a href="{% url 'account_reset_password' %}">Forgot password?</a>
+            <p>New to HealthIQ? <a href="{% url 'signup' %}">Create an account</a></p>
+        </div>
+    </div>
+</section>
+{% endblock %}
