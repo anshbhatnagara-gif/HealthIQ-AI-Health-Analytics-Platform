@@ -1,0 +1,54 @@
+{% load static %}
+<form method="post" class="health-record-form" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+        <div class="form-errors" role="alert">
+            {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+        </div>
+    {% endif %}
+
+    <div class="health-form-grid">
+        <div class="form-group">
+            <label for="{{ form.record_type.id_for_label }}">{{ form.record_type.label }}</label>
+            {{ form.record_type }}
+            {% for error in form.record_type.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div class="form-group">
+            <label for="{{ form.recorded_at.id_for_label }}">{{ form.recorded_at.label }}</label>
+            {{ form.recorded_at }}
+            {% for error in form.recorded_at.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div class="form-group conditional-record-field" data-record-types="blood_pressure">
+            <label for="{{ form.systolic.id_for_label }}">{{ form.systolic.label }}</label>
+            {{ form.systolic }}
+            {% for error in form.systolic.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div class="form-group conditional-record-field" data-record-types="blood_pressure">
+            <label for="{{ form.diastolic.id_for_label }}">{{ form.diastolic.label }}</label>
+            {{ form.diastolic }}
+            {% for error in form.diastolic.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div class="form-group conditional-record-field" data-record-types="heart_rate blood_glucose body_temperature">
+            <label for="{{ form.measurement_value.id_for_label }}">{{ form.measurement_value.label }}</label>
+            {{ form.measurement_value }}
+            <p class="field-help">Enter a measured value; clinical interpretation is not provided here.</p>
+            {% for error in form.measurement_value.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div class="form-group">
+            <label for="{{ form.unit.id_for_label }}">{{ form.unit.label }}</label>
+            {{ form.unit }}
+            {% for error in form.unit.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+        <div class="form-group full-width">
+            <label for="{{ form.notes.id_for_label }}">{{ form.notes.label }}</label>
+            {{ form.notes }}
+            {% for error in form.notes.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        </div>
+    </div>
+
+    <p class="field-help">Measurements are private to your account. Records are for personal tracking and do not replace medical advice.</p>
+    <div class="form-actions">
+        <button class="primary-button compact-button" type="submit">{% if record %}Save changes{% else %}Add record{% endif %}</button>
+        <a class="secondary-button" href="{% if record %}{% url 'health_records:detail' record.pk %}{% else %}{% url 'health_records:list' %}{% endif %}">Cancel</a>
+    </div>
+</form>

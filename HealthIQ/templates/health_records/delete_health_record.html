@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}Delete Health Record | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card">
+        <p class="eyebrow">Confirm deletion</p>
+        <h1>Delete this health record?</h1>
+        <p>This will permanently remove your {{ record.get_record_type_display|lower }} record from your account.</p>
+        <div class="delete-record-summary">
+            <strong>{{ record.measurement_summary }}</strong>
+            <time datetime="{{ record.recorded_at|date:'c' }}">{{ record.recorded_at|date:"M j, Y · g:i A" }}</time>
+        </div>
+        <form method="post">
+            {% csrf_token %}
+            <div class="form-actions">
+                <button class="danger-button" type="submit">Delete record</button>
+                <a class="secondary-button" href="{% url 'health_records:detail' record.pk %}">Keep record</a>
+            </div>
+        </form>
+    </div>
+</section>
+{% endblock %}

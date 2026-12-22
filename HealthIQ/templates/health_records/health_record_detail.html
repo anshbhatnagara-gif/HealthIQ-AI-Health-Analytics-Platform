@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}{{ record.get_record_type_display }} | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="records-shell">
+    <nav class="records-breadcrumb" aria-label="Breadcrumb">
+        <a href="{% url 'health_records:list' %}">Health records</a>
+        <span aria-hidden="true">/</span>
+        <span>{{ record.get_record_type_display }}</span>
+    </nav>
+
+    <article class="settings-card record-detail-card">
+        <header class="settings-header">
+            <div>
+                <span class="record-type-badge record-type-{{ record.record_type }}">{{ record.get_record_type_display }}</span>
+                <h1>{{ record.measurement_summary }}</h1>
+                <p class="record-time"><time datetime="{{ record.recorded_at|date:'c' }}">{{ record.recorded_at|date:"F j, Y · g:i A" }}</time></p>
+            </div>
+            <div class="record-actions">
+                <a class="secondary-button" href="{% url 'health_records:update' record.pk %}">Edit record</a>
+                <a class="danger-button" href="{% url 'health_records:delete' record.pk %}">Delete</a>
+            </div>
+        </header>
+
+        <dl class="profile-details">
+            {% if record.record_type == 'blood_pressure' %}
+                <div><dt>Systolic</dt><dd>{{ record.systolic }} mmHg</dd></div>
+                <div><dt>Diastolic</dt><dd>{{ record.diastolic }} mmHg</dd></div>
+            {% else %}
+                <div><dt>Measurement</dt><dd>{{ record.measurement_value }} {{ record.unit }}</dd></div>
+            {% endif %}
+            <div><dt>Recorded</dt><dd>{{ record.recorded_at|date:"F j, Y · g:i A" }}</dd></div>
+            <div><dt>Last updated</dt><dd>{{ record.updated_at|date:"F j, Y · g:i A" }}</dd></div>
+        </dl>
+
+        <div class="settings-section">
+            <h2>Notes</h2>
+            <p class="record-notes">{% if record.notes %}{{ record.notes|linebreaksbr }}{% else %}No notes were added.{% endif %}</p>
+        </div>
+
+        <a class="secondary-button" href="{% url 'health_records:list' %}">Back to records</a>
+    </article>
+</section>
+{% endblock %}

@@ -41,6 +41,7 @@ urlpatterns = [
     ),
     path('', include('accounts.urls')),
     path('health-profile/', include('health_profiles.urls')),
+    path('health-records/', include('health_records.urls')),
     path('accounts/', include('allauth.account.urls')),
 ]
 

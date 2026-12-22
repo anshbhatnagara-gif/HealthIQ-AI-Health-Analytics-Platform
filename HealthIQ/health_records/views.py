@@ -1,3 +1,63 @@
-from django.shortcuts import render
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_http_methods
 
-# Create your views here.
+from .forms import HealthRecordForm
+from .models import HealthRecord
+
+
+@login_required
+def health_record_list(request):
+    records = HealthRecord.objects.filter(user=request.user)
+    return render(request, 'health_records/health_records_list.html', {'records': records})
+
+
+@login_required
+def health_record_create(request):
+    if request.method == 'POST':
+        form = HealthRecordForm(request.POST)
+        if form.is_valid():
+            record = form.save(commit=False)
+            record.user = request.user
+            record.save()
+            messages.success(request, 'Health record added.')
+            return redirect('health_records:detail', pk=record.pk)
+    else:
+        form = HealthRecordForm()
+    return render(request, 'health_records/add_health_record.html', {'form': form})
+
+
+@login_required
+def health_record_detail(request, pk):
+    record = get_object_or_404(HealthRecord, pk=pk, user=request.user)
+    return render(request, 'health_records/health_record_detail.html', {'record': record})
+
+
+@login_required
+def health_record_update(request, pk):
+    record = get_object_or_404(HealthRecord, pk=pk, user=request.user)
+    if request.method == 'POST':
+        form = HealthRecordForm(request.POST, instance=record)
+        if form.is_valid():
+            form.save()
+            messages.success(request, 'Health record updated.')
+            return redirect('health_records:detail', pk=record.pk)
+    else:
+        form = HealthRecordForm(instance=record)
+    return render(
+        request,
+        'health_records/edit_health_record.html',
+        {'form': form, 'record': record},
+    )
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def health_record_delete(request, pk):
+    record = get_object_or_404(HealthRecord, pk=pk, user=request.user)
+    if request.method == 'POST':
+        record.delete()
+        messages.success(request, 'Health record deleted.')
+        return redirect('health_records:list')
+    return render(request, 'health_records/delete_health_record.html', {'record': record})

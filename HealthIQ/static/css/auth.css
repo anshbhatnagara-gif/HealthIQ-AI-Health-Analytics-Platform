@@ -505,6 +505,172 @@ body {
     resize: vertical;
 }
 
+.records-shell {
+    width: min(1120px, calc(100% - 48px));
+    margin: 0 auto 32px;
+}
+
+.records-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    margin: 16px 0 24px;
+}
+
+.records-header h1 {
+    margin: 6px 0;
+    font-size: clamp(30px, 5vw, 40px);
+}
+
+.records-header p:not(.eyebrow) {
+    color: var(--healthiq-muted);
+}
+
+.records-add-button {
+    width: auto;
+    min-width: 150px;
+    padding: 0 18px;
+}
+
+.records-list {
+    display: grid;
+    gap: 12px;
+}
+
+.record-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 16px;
+    padding: 18px 20px;
+    background: white;
+    box-shadow: 0 8px 24px rgba(38, 73, 112, 0.06);
+}
+
+.record-card-main {
+    min-width: 0;
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    color: var(--healthiq-ink);
+    text-decoration: none;
+}
+
+.record-card-main strong {
+    font-size: 20px;
+}
+
+.record-card-main time,
+.record-time,
+.record-breadcrumb {
+    color: var(--healthiq-muted);
+    font-size: 14px;
+}
+
+.record-type-badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 26px;
+    border-radius: 999px;
+    padding: 4px 10px;
+    color: #1557c7;
+    background: rgba(36, 107, 253, 0.09);
+    font-size: 12px;
+    font-weight: 800;
+}
+
+.record-type-heart_rate {
+    color: #087f5b;
+    background: rgba(32, 168, 154, 0.12);
+}
+
+.record-type-blood_glucose {
+    color: #8a4b08;
+    background: #fff3d6;
+}
+
+.record-type-body_temperature {
+    color: #9c2c45;
+    background: #fff0f2;
+}
+
+.records-empty {
+    display: grid;
+    justify-items: center;
+    border: 1px dashed #c7d4e4;
+    border-radius: 20px;
+    padding: 56px 24px;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.78);
+}
+
+.records-empty h2 {
+    margin: 16px 0 4px;
+}
+
+.records-empty p {
+    max-width: 480px;
+    color: var(--healthiq-muted);
+}
+
+.records-empty-icon {
+    width: 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: 16px;
+    color: white;
+    background: linear-gradient(135deg, var(--healthiq-blue), var(--healthiq-teal));
+    font-size: 30px;
+}
+
+.records-breadcrumb {
+    display: flex;
+    gap: 10px;
+    margin: 18px 0;
+}
+
+.records-breadcrumb a {
+    color: var(--healthiq-blue-dark);
+    font-weight: 700;
+}
+
+.record-detail-card h1 {
+    margin: 12px 0 4px;
+    font-size: clamp(28px, 5vw, 36px);
+}
+
+.record-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.record-notes {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--healthiq-muted);
+}
+
+.delete-record-summary {
+    display: grid;
+    gap: 8px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 12px;
+    margin: 20px 0;
+    padding: 16px;
+}
+
+.delete-record-summary time {
+    color: var(--healthiq-muted);
+}
+
+.health-record-form [hidden] {
+    display: none !important;
+}
+
 @media (max-width: 760px) {
     .site-header {
         height: 64px;
@@ -600,5 +766,36 @@ body {
     .compact-button,
     .secondary-button {
         width: 100%;
+    }
+
+    .records-shell {
+        width: calc(100% - 24px);
+    }
+
+    .records-header {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .records-add-button {
+        width: 100%;
+    }
+
+    .record-card {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .record-view-link {
+        width: 100%;
+    }
+
+    .record-actions {
+        width: 100%;
+        flex-direction: column;
+    }
+
+    .record-detail-card {
+        padding: 22px 18px;
     }
 }

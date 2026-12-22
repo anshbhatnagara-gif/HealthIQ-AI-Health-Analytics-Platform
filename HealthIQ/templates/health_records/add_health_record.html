@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Add Health Record | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="settings-layout">
+    <aside class="settings-sidebar" aria-label="Health records navigation">
+        <nav>
+            <a class="settings-nav-active" href="{% url 'health_records:list' %}">Health records</a>
+            <a href="{% url 'health_profiles:detail' %}">Health profile</a>
+            <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
+        </nav>
+    </aside>
+
+    <div class="settings-card">
+        <header class="settings-header">
+            <div>
+                <p class="eyebrow">Personal health history</p>
+                <h1>Add a health record</h1>
+            </div>
+        </header>
+        {% include "health_records/_record_form.html" %}
+    </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+    <script src="{% static 'js/health_records.js' %}" defer></script>
+{% endblock %}

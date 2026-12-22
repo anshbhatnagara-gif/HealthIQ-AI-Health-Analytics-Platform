@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Health Records | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="records-shell">
+    <header class="records-header">
+        <div>
+            <p class="eyebrow">Your private measurements</p>
+            <h1>Health records</h1>
+            <p>Review and manage the measurements you have recorded.</p>
+        </div>
+        <a class="primary-button records-add-button" href="{% url 'health_records:create' %}">Add a record</a>
+    </header>
+
+    {% if records %}
+        <div class="records-list">
+            {% for record in records %}
+                <article class="record-card">
+                    <a class="record-card-main" href="{% url 'health_records:detail' record.pk %}">
+                        <span class="record-type-badge record-type-{{ record.record_type }}">{{ record.get_record_type_display }}</span>
+                        <strong>{{ record.measurement_summary }}</strong>
+                        <time datetime="{{ record.recorded_at|date:'c' }}">{{ record.recorded_at|date:"M j, Y · g:i A" }}</time>
+                    </a>
+                    <a class="secondary-button record-view-link" href="{% url 'health_records:detail' record.pk %}">View details</a>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="records-empty">
+            <span class="records-empty-icon" aria-hidden="true">+</span>
+            <h2>No health records yet</h2>
+            <p>Add a measurement to start keeping your personal health history in one place.</p>
+            <a class="primary-button records-add-button" href="{% url 'health_records:create' %}">Add your first record</a>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}
