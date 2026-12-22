@@ -1,5 +1,4 @@
 from datetime import date, datetime, time, timedelta
-
 import pandas as pd
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
@@ -132,8 +131,21 @@ def get_user_record_time_series(
         end_date=end_date,
         record_type=record_type,
     )
+    return prepare_time_series_dataframe(dataframe)
+
+
+def prepare_time_series_dataframe(dataframe: pd.DataFrame) -> pd.DataFrame:
+    """Sort a normalized record DataFrame chronologically and remove invalid timestamps."""
+    if not isinstance(dataframe, pd.DataFrame):
+        raise TypeError('Expected a Pandas DataFrame.')
+    if 'recorded_at' not in dataframe.columns:
+        if dataframe.empty:
+            return dataframe.copy()
+        raise ValidationError('The analytics data is missing the recorded_at column.')
+
     return (
-        dataframe.dropna(subset=['recorded_at'])
+        dataframe.copy()
+        .dropna(subset=['recorded_at'])
         .sort_values('recorded_at', kind='stable')
         .reset_index(drop=True)
     )

@@ -77,8 +77,12 @@ def build_descriptive_summary(dataframe):
                     'count': int(valid.sum()),
                     'mean_systolic': float(np.mean(systolic[valid])),
                     'median_systolic': float(np.median(systolic[valid])),
+                    'min_systolic': float(np.min(systolic[valid])),
+                    'max_systolic': float(np.max(systolic[valid])),
                     'mean_diastolic': float(np.mean(diastolic[valid])),
                     'median_diastolic': float(np.median(diastolic[valid])),
+                    'min_diastolic': float(np.min(diastolic[valid])),
+                    'max_diastolic': float(np.max(diastolic[valid])),
                 }
             else:
                 values = _finite_values(group['measurement_value'])

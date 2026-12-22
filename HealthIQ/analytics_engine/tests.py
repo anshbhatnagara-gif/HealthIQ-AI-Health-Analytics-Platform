@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,10 @@ from health_records.models import HealthRecord
 
 from .services import (
     build_descriptive_summary,
+    get_blood_glucose_analytics,
+    get_blood_pressure_analytics,
+    get_body_temperature_analytics,
+    get_heart_rate_analytics,
     get_user_record_time_series,
     get_user_records_dataframe,
     get_user_records_queryset,
@@ -284,3 +289,280 @@ class AnalyticsRecordServicesTests(TestCase):
             build_descriptive_summary([])
         with self.assertRaises(ValidationError):
             build_descriptive_summary(pd.DataFrame([{'record_type': 'heart_rate'}]))
+
+    def test_blood_pressure_analytics_returns_separate_statistics_and_trend(self):
+        older = self.now - timedelta(days=2)
+        newer = self.now - timedelta(days=1)
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_PRESSURE,
+            recorded_at=newer,
+            systolic=150,
+            diastolic=70,
+            measurement_value=None,
+            unit=HealthRecord.Unit.MMHG,
+        )
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_PRESSURE,
+            recorded_at=older,
+            systolic=120,
+            diastolic=80,
+            measurement_value=None,
+            unit=HealthRecord.Unit.MMHG,
+        )
+
+        result = get_blood_pressure_analytics(self.user)
+        pressure = result['unit_results'][0]
+
+        self.assertEqual(result['measurement_count'], 2)
+        self.assertEqual(pressure['unit'], HealthRecord.Unit.MMHG)
+        self.assertEqual(pressure['statistics']['average_systolic'], 135.0)
+        self.assertEqual(pressure['statistics']['average_diastolic'], 75.0)
+        self.assertEqual(pressure['statistics']['minimum_systolic'], 120.0)
+        self.assertEqual(pressure['statistics']['maximum_systolic'], 150.0)
+        self.assertEqual(pressure['statistics']['minimum_diastolic'], 70.0)
+        self.assertEqual(pressure['statistics']['maximum_diastolic'], 80.0)
+        self.assertEqual(
+            [point['systolic'] for point in pressure['trend']],
+            [120.0, 150.0],
+        )
+        self.assertLess(
+            pressure['trend'][0]['recorded_at'],
+            pressure['trend'][1]['recorded_at'],
+        )
+
+    def test_heart_rate_analytics_calculates_statistics_and_private_safe_trend(self):
+        self.create_record(
+            recorded_at=self.now - timedelta(days=2),
+            measurement_value=Decimal('60'),
+        )
+        self.create_record(
+            recorded_at=self.now - timedelta(days=1),
+            measurement_value=Decimal('100'),
+        )
+
+        result = get_heart_rate_analytics(self.user)
+        heart_rate = result['unit_results'][0]
+
+        self.assertEqual(result['measurement_count'], 2)
+        self.assertEqual(heart_rate['statistics'], {
+            'average': 80.0,
+            'minimum': 60.0,
+            'maximum': 100.0,
+        })
+        self.assertEqual([point['value'] for point in heart_rate['trend']], [60, 100])
+        self.assertEqual(
+            set(heart_rate['trend'][0]),
+            {'recorded_at', 'unit', 'value'},
+        )
+        self.assertNotIn('notes', result)
+        self.assertNotIn('record_id', heart_rate['trend'][0])
+
+    def test_blood_glucose_analytics_calculates_measurement_statistics(self):
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_GLUCOSE,
+            recorded_at=self.now - timedelta(days=2),
+            measurement_value=Decimal('90'),
+            unit=HealthRecord.Unit.MG_DL,
+        )
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_GLUCOSE,
+            recorded_at=self.now - timedelta(days=1),
+            measurement_value=Decimal('120'),
+            unit=HealthRecord.Unit.MG_DL,
+        )
+
+        result = get_blood_glucose_analytics(self.user)
+        glucose = result['unit_results'][0]
+
+        self.assertEqual(result['measurement_count'], 2)
+        self.assertEqual(glucose['statistics']['average'], 105.0)
+        self.assertEqual(glucose['statistics']['minimum'], 90.0)
+        self.assertEqual(glucose['statistics']['maximum'], 120.0)
+        self.assertEqual(
+            [point['value'] for point in glucose['trend']],
+            [90.0, 120.0],
+        )
+
+    def test_temperature_analytics_keeps_units_separate(self):
+        self.create_record(
+            record_type=HealthRecord.RecordType.BODY_TEMPERATURE,
+            measurement_value=Decimal('20'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        self.create_record(
+            record_type=HealthRecord.RecordType.BODY_TEMPERATURE,
+            measurement_value=Decimal('68'),
+            unit=HealthRecord.Unit.FAHRENHEIT,
+        )
+
+        result = get_body_temperature_analytics(self.user)
+        groups = {item['unit']: item for item in result['unit_results']}
+
+        self.assertEqual(result['measurement_count'], 2)
+        self.assertEqual(set(groups), {
+            HealthRecord.Unit.CELSIUS,
+            HealthRecord.Unit.FAHRENHEIT,
+        })
+        self.assertEqual(groups[HealthRecord.Unit.CELSIUS]['statistics']['average'], 20.0)
+        self.assertEqual(groups[HealthRecord.Unit.FAHRENHEIT]['statistics']['average'], 68.0)
+        self.assertEqual(groups[HealthRecord.Unit.CELSIUS]['trend'][0]['value'], 20.0)
+        self.assertEqual(groups[HealthRecord.Unit.FAHRENHEIT]['trend'][0]['value'], 68.0)
+
+    def test_metric_analytics_returns_empty_groups_for_empty_dataset(self):
+        functions = (
+            get_blood_pressure_analytics,
+            get_heart_rate_analytics,
+            get_blood_glucose_analytics,
+            get_body_temperature_analytics,
+        )
+        for function in functions:
+            with self.subTest(function=function.__name__):
+                result = function(self.user)
+                self.assertEqual(result['measurement_count'], 0)
+                self.assertEqual(result['unit_results'], [])
+
+    def test_metric_analytics_handles_single_measurement(self):
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_GLUCOSE,
+            measurement_value=Decimal('99.5'),
+            unit=HealthRecord.Unit.MG_DL,
+        )
+
+        result = get_blood_glucose_analytics(self.user)
+        glucose = result['unit_results'][0]
+
+        self.assertEqual(result['measurement_count'], 1)
+        self.assertEqual(glucose['statistics']['average'], 99.5)
+        self.assertEqual(glucose['statistics']['minimum'], 99.5)
+        self.assertEqual(glucose['statistics']['maximum'], 99.5)
+        self.assertEqual(len(glucose['trend']), 1)
+
+    def test_metric_analytics_ignores_missing_and_non_finite_values(self):
+        timestamp = self.now - timedelta(hours=1)
+        dataframe = pd.DataFrame([
+            {
+                'record_id': 1,
+                'record_type': HealthRecord.RecordType.HEART_RATE,
+                'recorded_at': timestamp,
+                'systolic': np.nan,
+                'diastolic': np.nan,
+                'measurement_value': 72.0,
+                'unit': HealthRecord.Unit.BPM,
+            },
+            {
+                'record_id': 2,
+                'record_type': HealthRecord.RecordType.HEART_RATE,
+                'recorded_at': timestamp,
+                'systolic': np.nan,
+                'diastolic': np.nan,
+                'measurement_value': np.nan,
+                'unit': HealthRecord.Unit.BPM,
+            },
+            {
+                'record_id': 3,
+                'record_type': HealthRecord.RecordType.HEART_RATE,
+                'recorded_at': timestamp,
+                'systolic': np.nan,
+                'diastolic': np.nan,
+                'measurement_value': np.inf,
+                'unit': HealthRecord.Unit.BPM,
+            },
+        ])
+
+        with patch(
+            'analytics_engine.services.metrics.get_user_records_dataframe',
+            return_value=dataframe,
+        ):
+            result = get_heart_rate_analytics(self.user)
+
+        self.assertEqual(result['measurement_count'], 1)
+        self.assertEqual(result['unit_results'][0]['statistics']['average'], 72.0)
+        self.assertEqual(len(result['unit_results'][0]['trend']), 1)
+
+    def test_blood_pressure_analytics_ignores_missing_or_non_finite_components(self):
+        timestamp = self.now - timedelta(hours=1)
+        dataframe = pd.DataFrame([
+            {
+                'record_id': 1,
+                'record_type': HealthRecord.RecordType.BLOOD_PRESSURE,
+                'recorded_at': timestamp,
+                'systolic': 120,
+                'diastolic': 80,
+                'measurement_value': np.nan,
+                'unit': HealthRecord.Unit.MMHG,
+            },
+            {
+                'record_id': 2,
+                'record_type': HealthRecord.RecordType.BLOOD_PRESSURE,
+                'recorded_at': timestamp,
+                'systolic': np.nan,
+                'diastolic': 80,
+                'measurement_value': np.nan,
+                'unit': HealthRecord.Unit.MMHG,
+            },
+            {
+                'record_id': 3,
+                'record_type': HealthRecord.RecordType.BLOOD_PRESSURE,
+                'recorded_at': timestamp,
+                'systolic': 140,
+                'diastolic': np.inf,
+                'measurement_value': np.nan,
+                'unit': HealthRecord.Unit.MMHG,
+            },
+        ])
+
+        with patch(
+            'analytics_engine.services.metrics.get_user_records_dataframe',
+            return_value=dataframe,
+        ):
+            result = get_blood_pressure_analytics(self.user)
+
+        pressure = result['unit_results'][0]
+        self.assertEqual(result['measurement_count'], 1)
+        self.assertEqual(pressure['statistics']['average_systolic'], 120.0)
+        self.assertEqual(pressure['statistics']['average_diastolic'], 80.0)
+        self.assertEqual(len(pressure['trend']), 1)
+
+    def test_metric_analytics_applies_date_range_and_user_isolation(self):
+        in_range = self.now - timedelta(days=5)
+        outside_range = self.now - timedelta(days=1)
+        self.create_record(recorded_at=in_range, measurement_value=Decimal('64'))
+        self.create_record(recorded_at=outside_range, measurement_value=Decimal('90'))
+        self.create_record(
+            user=self.other_user,
+            recorded_at=in_range,
+            measurement_value=Decimal('200'),
+        )
+
+        result = get_heart_rate_analytics(
+            self.user,
+            start_date=timezone.localdate() - timedelta(days=5),
+            end_date=timezone.localdate() - timedelta(days=5),
+        )
+
+        self.assertEqual(result['measurement_count'], 1)
+        self.assertEqual(result['unit_results'][0]['statistics']['average'], 64.0)
+
+    def test_metric_analytics_does_not_mutate_database_records(self):
+        record = self.create_record(
+            measurement_value=Decimal('72.50'),
+            notes='Synthetic private note',
+        )
+        original = HealthRecord.objects.get(pk=record.pk)
+        original_values = (
+            original.measurement_value,
+            original.notes,
+            original.updated_at,
+        )
+
+        get_heart_rate_analytics(self.user)
+
+        record.refresh_from_db()
+        self.assertEqual(
+            (
+                record.measurement_value,
+                record.notes,
+                record.updated_at,
+            ),
+            original_values,
+        )
