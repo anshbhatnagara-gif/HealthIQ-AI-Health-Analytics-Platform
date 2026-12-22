@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+import json
 from unittest.mock import patch
 
 import numpy as np
@@ -14,6 +15,10 @@ from health_records.models import HealthRecord
 
 from .services import (
     build_descriptive_summary,
+    build_blood_glucose_chart,
+    build_blood_pressure_chart,
+    build_body_temperature_chart,
+    build_heart_rate_chart,
     get_blood_glucose_analytics,
     get_blood_pressure_analytics,
     get_body_temperature_analytics,
@@ -566,3 +571,223 @@ class AnalyticsRecordServicesTests(TestCase):
             ),
             original_values,
         )
+
+    def test_blood_pressure_chart_has_separate_chronological_traces(self):
+        older = self.now - timedelta(days=2)
+        newer = self.now - timedelta(days=1)
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_PRESSURE,
+            recorded_at=newer,
+            systolic=140,
+            diastolic=90,
+            measurement_value=None,
+            unit=HealthRecord.Unit.MMHG,
+        )
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_PRESSURE,
+            recorded_at=older,
+            systolic=120,
+            diastolic=80,
+            measurement_value=None,
+            unit=HealthRecord.Unit.MMHG,
+        )
+
+        payload = build_blood_pressure_chart(self.user)
+        figure = payload['figures'][0]['figure']
+        traces = figure['data']
+
+        self.assertEqual(payload['measurement_count'], 2)
+        self.assertEqual([trace['name'] for trace in traces], ['Systolic', 'Diastolic'])
+        self.assertEqual(traces[0]['y'], [120.0, 140.0])
+        self.assertEqual(traces[1]['y'], [80.0, 90.0])
+        self.assertEqual(figure['layout']['title']['text'], 'Blood Pressure Trend')
+        self.assertEqual(
+            figure['layout']['xaxis']['title']['text'],
+            'Measurement date and time',
+        )
+        self.assertEqual(
+            figure['layout']['yaxis']['title']['text'],
+            'Blood pressure (mmHg)',
+        )
+        self.assertTrue(payload['figures'][0]['config']['responsive'])
+        self.assertIn('mmHg', traces[0]['hovertemplate'])
+
+    def test_heart_rate_chart_has_units_and_supports_single_measurement(self):
+        self.create_record(measurement_value=Decimal('72.5'))
+
+        payload = build_heart_rate_chart(self.user)
+        figure = payload['figures'][0]['figure']
+
+        self.assertEqual(payload['measurement_count'], 1)
+        self.assertEqual(len(figure['data']), 1)
+        self.assertEqual(figure['data'][0]['y'], [72.5])
+        self.assertEqual(figure['layout']['title']['text'], 'Heart Rate Trend')
+        self.assertEqual(figure['layout']['yaxis']['title']['text'], 'Heart rate (BPM)')
+        self.assertIn('BPM', figure['data'][0]['hovertemplate'])
+        json.dumps(payload, allow_nan=False)
+
+    def test_blood_glucose_chart_has_mg_dl_labels_without_meal_inference(self):
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_GLUCOSE,
+            measurement_value=Decimal('95.5'),
+            unit=HealthRecord.Unit.MG_DL,
+        )
+
+        payload = build_blood_glucose_chart(self.user)
+        figure = payload['figures'][0]['figure']
+
+        self.assertEqual(payload['measurement_count'], 1)
+        self.assertEqual(figure['layout']['title']['text'], 'Blood Glucose Trend')
+        self.assertEqual(
+            figure['layout']['yaxis']['title']['text'],
+            'Blood glucose (mg/dL)',
+        )
+        self.assertEqual(figure['data'][0]['y'], [95.5])
+        self.assertNotIn('fasting', json.dumps(payload).lower())
+        self.assertNotIn('post-meal', json.dumps(payload).lower())
+
+    def test_temperature_chart_creates_separate_unit_figures(self):
+        self.create_record(
+            record_type=HealthRecord.RecordType.BODY_TEMPERATURE,
+            measurement_value=Decimal('36.5'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        self.create_record(
+            record_type=HealthRecord.RecordType.BODY_TEMPERATURE,
+            measurement_value=Decimal('98.6'),
+            unit=HealthRecord.Unit.FAHRENHEIT,
+        )
+
+        payload = build_body_temperature_chart(self.user)
+        figures_by_unit = {
+            entry['unit']: entry['figure']
+            for entry in payload['figures']
+        }
+
+        self.assertEqual(payload['measurement_count'], 2)
+        self.assertEqual(
+            set(figures_by_unit),
+            {HealthRecord.Unit.CELSIUS, HealthRecord.Unit.FAHRENHEIT},
+        )
+        self.assertEqual(
+            figures_by_unit[HealthRecord.Unit.CELSIUS]['layout']['yaxis']['title']['text'],
+            'Temperature (°C)',
+        )
+        self.assertEqual(
+            figures_by_unit[HealthRecord.Unit.FAHRENHEIT]['layout']['yaxis']['title']['text'],
+            'Temperature (°F)',
+        )
+        self.assertEqual(
+            figures_by_unit[HealthRecord.Unit.CELSIUS]['data'][0]['y'],
+            [36.5],
+        )
+        self.assertEqual(
+            figures_by_unit[HealthRecord.Unit.FAHRENHEIT]['data'][0]['y'],
+            [98.6],
+        )
+        json.dumps(payload, allow_nan=False)
+
+    def test_empty_analytics_still_produces_valid_empty_figures(self):
+        blood_pressure = build_blood_pressure_chart(self.user)
+        heart_rate = build_heart_rate_chart(self.user)
+        blood_glucose = build_blood_glucose_chart(self.user)
+        temperature = build_body_temperature_chart(self.user)
+
+        self.assertEqual(blood_pressure['measurement_count'], 0)
+        self.assertEqual(
+            [len(trace['x']) for trace in blood_pressure['figures'][0]['figure']['data']],
+            [0, 0],
+        )
+        self.assertEqual(
+            heart_rate['figures'][0]['figure']['data'][0]['x'],
+            [],
+        )
+        self.assertEqual(
+            blood_glucose['figures'][0]['figure']['data'][0]['x'],
+            [],
+        )
+        self.assertEqual(temperature['measurement_count'], 0)
+        self.assertEqual(temperature['figures'], [])
+        for payload in (blood_pressure, heart_rate, blood_glucose, temperature):
+            json.dumps(payload, allow_nan=False)
+
+    def test_chart_services_filter_non_finite_and_missing_points(self):
+        analytics = {
+            'record_type': HealthRecord.RecordType.HEART_RATE,
+            'measurement_count': 4,
+            'unit_results': [{
+                'unit': HealthRecord.Unit.BPM,
+                'measurement_count': 4,
+                'statistics': {},
+                'trend': [
+                    {
+                        'recorded_at': self.now.isoformat(),
+                        'unit': HealthRecord.Unit.BPM,
+                        'value': 72,
+                    },
+                    {
+                        'recorded_at': self.now.isoformat(),
+                        'unit': HealthRecord.Unit.BPM,
+                        'value': np.nan,
+                    },
+                    {
+                        'recorded_at': self.now.isoformat(),
+                        'unit': HealthRecord.Unit.BPM,
+                        'value': np.inf,
+                    },
+                    {
+                        'recorded_at': 'invalid timestamp',
+                        'unit': HealthRecord.Unit.BPM,
+                        'value': 80,
+                    },
+                ],
+            }],
+        }
+        with patch(
+            'analytics_engine.services.charts.get_heart_rate_analytics',
+            return_value=analytics,
+        ):
+            payload = build_heart_rate_chart(self.user)
+
+        self.assertEqual(payload['measurement_count'], 1)
+        self.assertEqual(payload['figures'][0]['figure']['data'][0]['y'], [72.0])
+        json.dumps(payload, allow_nan=False)
+
+    def test_charts_use_user_scoped_metrics_and_exclude_private_data(self):
+        self.create_record(
+            measurement_value=Decimal('65'),
+            notes='Owner private synthetic note',
+        )
+        self.create_record(
+            user=self.other_user,
+            measurement_value=Decimal('190'),
+            notes='Other private synthetic note',
+        )
+
+        payload = build_heart_rate_chart(self.user)
+        serialized = json.dumps(payload, allow_nan=False)
+        figure_data = payload['figures'][0]['figure']['data'][0]
+
+        self.assertEqual(payload['measurement_count'], 1)
+        self.assertEqual(figure_data['y'], [65.0])
+        self.assertNotIn('Owner private synthetic note', serialized)
+        self.assertNotIn('Other private synthetic note', serialized)
+        self.assertNotIn(self.user.email, serialized)
+        self.assertNotIn(self.other_user.email, serialized)
+        self.assertNotIn('record_id', serialized)
+        self.assertNotIn('user_id', serialized)
+
+    def test_chart_services_forward_date_filters_to_metric_services(self):
+        in_range = self.now - timedelta(days=5)
+        outside_range = self.now - timedelta(days=1)
+        self.create_record(recorded_at=in_range, measurement_value=Decimal('64'))
+        self.create_record(recorded_at=outside_range, measurement_value=Decimal('90'))
+
+        payload = build_heart_rate_chart(
+            self.user,
+            start_date=timezone.localdate() - timedelta(days=5),
+            end_date=timezone.localdate() - timedelta(days=5),
+        )
+
+        self.assertEqual(payload['measurement_count'], 1)
+        self.assertEqual(payload['figures'][0]['figure']['data'][0]['y'], [64.0])

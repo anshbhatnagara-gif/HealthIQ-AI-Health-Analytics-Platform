@@ -1,4 +1,10 @@
 from .descriptive import build_descriptive_summary
+from .charts import (
+    build_blood_glucose_chart,
+    build_blood_pressure_chart,
+    build_body_temperature_chart,
+    build_heart_rate_chart,
+)
 from .metrics import (
     get_blood_glucose_analytics,
     get_blood_pressure_analytics,
@@ -14,6 +20,10 @@ from .records import (
 
 __all__ = [
     'build_descriptive_summary',
+    'build_blood_glucose_chart',
+    'build_blood_pressure_chart',
+    'build_body_temperature_chart',
+    'build_heart_rate_chart',
     'get_blood_glucose_analytics',
     'get_blood_pressure_analytics',
     'get_body_temperature_analytics',
