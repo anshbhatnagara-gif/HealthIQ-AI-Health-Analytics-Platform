@@ -4,14 +4,18 @@ from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import int_to_base36
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress, EmailConfirmation
 from allauth.account.internal.flows.password_reset import reset_password
 from datetime import datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 from PIL import Image
+
+from health_records.models import HealthRecord
 
 
 class UserModelTests(TestCase):
@@ -545,3 +549,220 @@ class UserProfileAndSettingsTests(TestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password(new_password))
         self.assertIn('_auth_user_id', self.client.session)
+
+
+class AnalyticsDashboardTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            email='dashboard-owner@example.test',
+            password='Dashboard-Test-Password-123!',
+            full_name='Dashboard Member',
+        )
+        EmailAddress.objects.create(
+            user=self.user,
+            email=self.user.email,
+            primary=True,
+            verified=True,
+        )
+        self.other_user = user_model.objects.create_user(
+            email='dashboard-other@example.test',
+            password='Dashboard-Test-Password-456!',
+            full_name='Other Dashboard Member',
+        )
+        self.client.force_login(self.user)
+        self.url = reverse('accounts:dashboard')
+
+    def create_record(
+        self,
+        record_type,
+        *,
+        user=None,
+        recorded_at=None,
+        value=Decimal('72'),
+        systolic=120,
+        diastolic=80,
+        unit=None,
+        notes='Synthetic dashboard note',
+    ):
+        units = {
+            HealthRecord.RecordType.BLOOD_PRESSURE: HealthRecord.Unit.MMHG,
+            HealthRecord.RecordType.HEART_RATE: HealthRecord.Unit.BPM,
+            HealthRecord.RecordType.BLOOD_GLUCOSE: HealthRecord.Unit.MG_DL,
+            HealthRecord.RecordType.BODY_TEMPERATURE: HealthRecord.Unit.CELSIUS,
+        }
+        fields = {
+            'user': user or self.user,
+            'record_type': record_type,
+            'recorded_at': recorded_at or timezone.now() - timedelta(hours=1),
+            'unit': unit or units[record_type],
+            'notes': notes,
+        }
+        if record_type == HealthRecord.RecordType.BLOOD_PRESSURE:
+            fields.update(
+                systolic=systolic,
+                diastolic=diastolic,
+                measurement_value=None,
+            )
+        else:
+            fields.update(
+                systolic=None,
+                diastolic=None,
+                measurement_value=value,
+            )
+        return HealthRecord.objects.create(**fields)
+
+    def test_dashboard_integrates_all_four_metric_charts(self):
+        for record_type in HealthRecord.RecordType.values:
+            self.create_record(record_type)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'dashboard.html')
+        self.assertEqual(response.context['total_records'], 4)
+        self.assertEqual(
+            [section['slug'] for section in response.context['chart_sections']],
+            [
+                'blood-pressure',
+                'heart-rate',
+                'blood-glucose',
+                'body-temperature',
+            ],
+        )
+        for title in ('Blood Pressure', 'Heart Rate', 'Blood Glucose', 'Body Temperature'):
+            with self.subTest(title=title):
+                self.assertContains(response, title)
+        self.assertContains(response, 'View records')
+        self.assertContains(response, 'health-records')
+        self.assertContains(response, 'analytics-chart-data-')
+        self.assertContains(response, 'not medical advice or a diagnosis')
+
+    def test_dashboard_requires_authentication(self):
+        self.client.logout()
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(
+            response,
+            f"{reverse('login')}?next={self.url}",
+        )
+
+    def test_dashboard_displays_repeated_full_name_once(self):
+        self.user.full_name = 'Taylor Example Taylor Example'
+        self.user.save(update_fields=['full_name'])
+
+        response = self.client.get(self.url)
+
+        self.assertContains(
+            response,
+            '<h1>Welcome, Taylor Example</h1>',
+            html=True,
+        )
+        self.assertNotContains(response, 'Welcome, Taylor Example Taylor Example')
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.full_name, 'Taylor Example Taylor Example')
+
+    def test_dashboard_empty_data_shows_helpful_empty_states(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['total_records'], 0)
+        self.assertEqual(len(response.context['chart_sections']), 4)
+        self.assertEqual(
+            sum(
+                section['payload']['measurement_count']
+                for section in response.context['chart_sections']
+            ),
+            0,
+        )
+        self.assertEqual(
+            response.content.count(b'No measurements in this date range'),
+            4,
+        )
+        self.assertContains(response, 'Add a health record')
+
+    def test_dashboard_filters_records_by_date_range(self):
+        in_range = timezone.now() - timedelta(days=5)
+        outside_range = timezone.now() - timedelta(days=1)
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=in_range,
+            value=Decimal('64'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=outside_range,
+            value=Decimal('90'),
+        )
+        date_value = timezone.localdate() - timedelta(days=5)
+
+        response = self.client.get(
+            self.url,
+            {'start_date': date_value.isoformat(), 'end_date': date_value.isoformat()},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['analytics_available'])
+        heart_rate = next(
+            section
+            for section in response.context['chart_sections']
+            if section['slug'] == 'heart-rate'
+        )
+        self.assertEqual(heart_rate['payload']['measurement_count'], 1)
+        self.assertEqual(
+            heart_rate['plots'][0]['payload']['data'][0]['y'],
+            [64.0],
+        )
+
+    def test_invalid_date_input_does_not_render_unfiltered_analytics(self):
+        self.create_record(HealthRecord.RecordType.HEART_RATE)
+
+        response = self.client.get(self.url, {'start_date': 'not-a-date'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context['analytics_available'])
+        self.assertEqual(response.context['chart_sections'], [])
+        self.assertContains(response, 'Enter a valid date')
+        self.assertContains(response, 'Check the date range')
+
+    def test_reversed_date_range_is_rejected(self):
+        response = self.client.get(
+            self.url,
+            {
+                'start_date': '2026-12-10',
+                'end_date': '2026-12-01',
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context['analytics_available'])
+        self.assertEqual(response.context['chart_sections'], [])
+        self.assertContains(response, 'start date must be on or before the end date')
+
+    def test_dashboard_data_is_user_scoped_and_excludes_private_notes(self):
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            value=Decimal('65'),
+            notes='Owner private dashboard note',
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            user=self.other_user,
+            value=Decimal('190'),
+            notes='Other private dashboard note',
+        )
+
+        response = self.client.get(self.url)
+        heart_rate = next(
+            section
+            for section in response.context['chart_sections']
+            if section['slug'] == 'heart-rate'
+        )
+
+        self.assertEqual(heart_rate['payload']['measurement_count'], 1)
+        self.assertEqual(heart_rate['payload']['summaries'][0]['statistics']['average'], 65.0)
+        self.assertNotContains(response, 'Owner private dashboard note')
+        self.assertNotContains(response, 'Other private dashboard note')
+        self.assertNotContains(response, 'dashboard-other@example.test')
+        self.assertNotContains(response, '190.00')

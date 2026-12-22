@@ -6,12 +6,79 @@ from django.views.decorators.http import require_POST
 
 from allauth.account.models import EmailAddress
 
+from analytics_engine.forms import AnalyticsDateRangeForm
+from analytics_engine.services import (
+    build_blood_glucose_chart,
+    build_blood_pressure_chart,
+    build_body_temperature_chart,
+    build_heart_rate_chart,
+)
+
 from .forms import ProfileEditForm
+
+
+def _dashboard_display_name(full_name):
+    name_parts = full_name.split()
+    if len(name_parts) > 1 and len(name_parts) % 2 == 0:
+        midpoint = len(name_parts) // 2
+        if name_parts[:midpoint] == name_parts[midpoint:]:
+            return ' '.join(name_parts[:midpoint])
+    return full_name
 
 
 @login_required
 def dashboard(request):
-    return render(request, 'dashboard.html')
+    filter_submitted = bool(request.GET)
+    date_range_form = AnalyticsDateRangeForm(request.GET or None)
+    filters_valid = not filter_submitted or date_range_form.is_valid()
+    chart_sections = []
+    total_records = 0
+
+    if filters_valid:
+        date_range = date_range_form.cleaned_data if filter_submitted else {}
+        chart_definitions = (
+            ('blood-pressure', 'Blood Pressure', build_blood_pressure_chart),
+            ('heart-rate', 'Heart Rate', build_heart_rate_chart),
+            ('blood-glucose', 'Blood Glucose', build_blood_glucose_chart),
+            ('body-temperature', 'Body Temperature', build_body_temperature_chart),
+        )
+        for slug, title, build_chart in chart_definitions:
+            payload = build_chart(request.user, **date_range)
+            total_records += payload['measurement_count']
+            plots = [
+                {
+                    'chart_id': f'analytics-chart-{slug}-{index}',
+                    'data_id': f'analytics-chart-data-{slug}-{index}',
+                    'payload': {
+                        'data': chart['figure']['data'],
+                        'layout': chart['figure']['layout'],
+                        'config': chart['config'],
+                    },
+                    'unit': chart['unit'],
+                }
+                for index, chart in enumerate(payload['figures'])
+            ]
+            chart_sections.append(
+                {
+                    'slug': slug,
+                    'title': title,
+                    'payload': payload,
+                    'plots': plots,
+                }
+            )
+
+    return render(
+        request,
+        'dashboard.html',
+        {
+            'display_name': _dashboard_display_name(request.user.full_name),
+            'date_range_form': date_range_form,
+            'filter_submitted': filter_submitted,
+            'analytics_available': filters_valid,
+            'chart_sections': chart_sections,
+            'total_records': total_records,
+        },
+    )
 
 
 @require_POST

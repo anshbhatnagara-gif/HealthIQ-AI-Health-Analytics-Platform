@@ -27,6 +27,7 @@ class SerializedFigure(TypedDict):
 class ChartPayload(TypedDict):
     record_type: str
     measurement_count: int
+    summaries: list[dict[str, Any]]
     figures: list[SerializedFigure]
 
 
@@ -131,6 +132,7 @@ def _serialize_figure(figure: go.Figure, unit: str) -> SerializedFigure:
 
 
 def _analytics_payload(
+    analytics: MetricAnalytics,
     record_type: str,
     figures: list[SerializedFigure],
     measurement_count: int,
@@ -138,6 +140,14 @@ def _analytics_payload(
     return {
         'record_type': record_type,
         'measurement_count': measurement_count,
+        'summaries': [
+            {
+                'unit': result['unit'],
+                'measurement_count': result['measurement_count'],
+                'statistics': dict(result['statistics']),
+            }
+            for result in analytics['unit_results']
+        ],
         'figures': figures,
     }
 
@@ -191,6 +201,7 @@ def _build_value_chart(
         )
     )
     return _analytics_payload(
+        analytics,
         record_type,
         [_serialize_figure(figure, unit)],
         len(points),
@@ -235,6 +246,7 @@ def build_blood_pressure_chart(
             )
         )
     return _analytics_payload(
+        analytics,
         HealthRecord.RecordType.BLOOD_PRESSURE,
         [_serialize_figure(figure, unit)],
         len(points),
@@ -327,6 +339,7 @@ def build_body_temperature_chart(
         measurement_count += len(points)
 
     return _analytics_payload(
+        analytics,
         HealthRecord.RecordType.BODY_TEMPERATURE,
         figures,
         measurement_count,

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Dashboard | HealthIQ{% endblock %}
 
@@ -26,15 +27,15 @@
         <header class="dashboard-header">
             <div>
                 <p class="eyebrow">Dashboard</p>
-                <h1>Welcome{% if user.full_name %}, {{ user.full_name }}{% endif %}</h1>
+                <h1>Welcome{% if display_name %}, {{ display_name }}{% endif %}</h1>
             </div>
         </header>
 
         <div class="dashboard-grid">
             <article class="metric-card">
-                <p>Health records</p>
-                <strong>0</strong>
-                <span>Ready for future insights</span>
+                <p>Health records{% if filter_submitted %} in range{% endif %}</p>
+                <strong>{% if analytics_available %}{{ total_records }}{% else %}—{% endif %}</strong>
+                <span>Measurements available for descriptive analytics</span>
             </article>
             <article class="metric-card">
                 <p>Reports</p>
@@ -47,6 +48,109 @@
                 <span>Email security status</span>
             </article>
         </div>
+
+        <section class="analytics-filter" aria-labelledby="analytics-filter-title">
+            <div>
+                <p class="eyebrow">Personal analytics</p>
+                <h2 id="analytics-filter-title">Measurement trends</h2>
+                <p>Filter your measurement summaries by date.</p>
+            </div>
+            <form method="get" action="{% url 'accounts:dashboard' %}" class="analytics-filter-form">
+                {% if date_range_form.non_field_errors %}
+                    <div class="form-errors" role="alert">
+                        {% for error in date_range_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+                    </div>
+                {% endif %}
+                {% for field in date_range_form %}
+                    <div class="form-group">
+                        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {{ field }}
+                        {% for error in field.errors %}
+                            <p class="field-error" role="alert">{{ error }}</p>
+                        {% endfor %}
+                    </div>
+                {% endfor %}
+                <div class="analytics-filter-actions">
+                    <button class="primary-button compact-button" type="submit">Apply dates</button>
+                    <a class="secondary-button" href="{% url 'accounts:dashboard' %}">Clear</a>
+                </div>
+            </form>
+        </section>
+
+        <p class="analytics-disclaimer">
+            These summaries describe recorded measurements only. They are not medical advice or a diagnosis.
+        </p>
+
+        {% if analytics_available %}
+            <section class="analytics-grid" aria-label="Your health metric analytics">
+                {% for section in chart_sections %}
+                    <article class="analytics-card">
+                        <header class="analytics-card-header">
+                            <div>
+                                <h2>{{ section.title }}</h2>
+                                <p>
+                                    {{ section.payload.measurement_count }}
+                                    measurement{% if section.payload.measurement_count != 1 %}s{% endif %}
+                                </p>
+                            </div>
+                            <a class="secondary-button" href="{% url 'health_records:list' %}">View records</a>
+                        </header>
+
+                        {% if section.payload.summaries %}
+                            <div class="analytics-summary-groups">
+                                {% for summary in section.payload.summaries %}
+                                    <section class="analytics-summary" aria-label="{{ section.title }} summary in {{ summary.unit }}">
+                                        <h3>Summary ({{ summary.unit }})</h3>
+                                        <dl class="analytics-stat-grid">
+                                            {% if section.slug == 'blood-pressure' %}
+                                                <div><dt>Average systolic</dt><dd>{{ summary.statistics.average_systolic|floatformat:1 }} {{ summary.unit }}</dd></div>
+                                                <div><dt>Average diastolic</dt><dd>{{ summary.statistics.average_diastolic|floatformat:1 }} {{ summary.unit }}</dd></div>
+                                                <div><dt>Systolic range</dt><dd>{{ summary.statistics.minimum_systolic|floatformat:1 }}–{{ summary.statistics.maximum_systolic|floatformat:1 }} {{ summary.unit }}</dd></div>
+                                                <div><dt>Diastolic range</dt><dd>{{ summary.statistics.minimum_diastolic|floatformat:1 }}–{{ summary.statistics.maximum_diastolic|floatformat:1 }} {{ summary.unit }}</dd></div>
+                                            {% else %}
+                                                <div><dt>Average</dt><dd>{{ summary.statistics.average|floatformat:1 }} {{ summary.unit }}</dd></div>
+                                                <div><dt>Minimum</dt><dd>{{ summary.statistics.minimum|floatformat:1 }} {{ summary.unit }}</dd></div>
+                                                <div><dt>Maximum</dt><dd>{{ summary.statistics.maximum|floatformat:1 }} {{ summary.unit }}</dd></div>
+                                            {% endif %}
+                                            <div><dt>Measurements</dt><dd>{{ summary.measurement_count }}</dd></div>
+                                        </dl>
+                                    </section>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+
+                        {% if section.payload.measurement_count %}
+                            {% for plot in section.plots %}
+                                {{ plot.payload|json_script:plot.data_id }}
+                                <div
+                                    class="analytics-plot"
+                                    id="{{ plot.chart_id }}"
+                                    data-chart-data-id="{{ plot.data_id }}"
+                                    role="img"
+                                    aria-label="{{ section.title }} trend chart in {{ plot.unit }}"
+                                ></div>
+                            {% endfor %}
+                        {% else %}
+                            <div class="analytics-empty" role="status">
+                                <h3>No measurements in this date range</h3>
+                                <p>Add a health record to see a descriptive trend here.</p>
+                                <a class="secondary-button" href="{% url 'health_records:create' %}">Add a health record</a>
+                            </div>
+                        {% endif %}
+                    </article>
+                {% endfor %}
+            </section>
+        {% else %}
+            <div class="analytics-empty analytics-filter-error" role="alert">
+                <h2>Check the date range</h2>
+                <p>Correct the highlighted dates to load analytics for that range.</p>
+            </div>
+        {% endif %}
     </div>
 </section>
+{% endblock %}
+
+{% block extra_scripts %}
+    <script src="https://cdn.plot.ly/plotly-4.1.1.min.js" defer></script>
+    <script src="{% static 'js/analytics_dashboard.js' %}" defer></script>
 {% endblock %}
