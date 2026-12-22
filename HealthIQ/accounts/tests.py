@@ -637,6 +637,9 @@ class AnalyticsDashboardTests(TestCase):
         self.assertContains(response, 'health-records')
         self.assertContains(response, 'analytics-chart-data-')
         self.assertContains(response, 'not medical advice or a diagnosis')
+        self.assertEqual(response.context['health_insights']['period'], 'month')
+        self.assertContains(response, 'Period insights')
+        self.assertContains(response, 'Recording cadence')
 
     def test_dashboard_requires_authentication(self):
         self.client.logout()
@@ -740,6 +743,35 @@ class AnalyticsDashboardTests(TestCase):
         self.assertEqual(response.context['chart_sections'], [])
         self.assertContains(response, 'start date must be on or before the end date')
 
+    def test_dashboard_accepts_weekly_insight_interval(self):
+        date_value = timezone.localdate()
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.now() - timedelta(hours=1),
+            value=Decimal('68'),
+        )
+
+        response = self.client.get(
+            self.url,
+            {
+                'period': 'week',
+                'start_date': (date_value - timedelta(days=6)).isoformat(),
+                'end_date': date_value.isoformat(),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['analytics_available'])
+        self.assertEqual(response.context['health_insights']['period'], 'week')
+
+    def test_invalid_insight_interval_does_not_render_analytics(self):
+        response = self.client.get(self.url, {'period': 'year'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context['analytics_available'])
+        self.assertIsNone(response.context['health_insights'])
+        self.assertContains(response, 'Select a valid choice')
+
     def test_dashboard_data_is_user_scoped_and_excludes_private_notes(self):
         self.create_record(
             HealthRecord.RecordType.HEART_RATE,
@@ -766,3 +798,12 @@ class AnalyticsDashboardTests(TestCase):
         self.assertNotContains(response, 'Other private dashboard note')
         self.assertNotContains(response, 'dashboard-other@example.test')
         self.assertNotContains(response, '190.00')
+        heart_rate_insights = next(
+            item
+            for item in response.context['health_insights']['series']
+            if item['record_type'] == HealthRecord.RecordType.HEART_RATE
+        )
+        self.assertEqual(
+            sum(point['measurement_count'] for point in heart_rate_insights['points']),
+            1,
+        )

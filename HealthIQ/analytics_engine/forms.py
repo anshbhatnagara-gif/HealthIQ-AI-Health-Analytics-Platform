@@ -3,6 +3,12 @@ from django.core.exceptions import ValidationError
 
 
 class AnalyticsDateRangeForm(forms.Form):
+    period = forms.ChoiceField(
+        required=False,
+        choices=(('week', 'Weekly'), ('month', 'Monthly')),
+        initial='month',
+        label='Trend interval',
+    )
     start_date = forms.DateField(
         required=False,
         label='From',

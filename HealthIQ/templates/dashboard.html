@@ -82,6 +82,122 @@
         </p>
 
         {% if analytics_available %}
+            <section class="insights-section" aria-labelledby="insights-title">
+                <header class="insights-header">
+                    <div>
+                        <p class="eyebrow">Advanced analytics</p>
+                        <h2 id="insights-title">Period insights</h2>
+                        <p>
+                            {{ health_insights.start_date }} through {{ health_insights.end_date }}.
+                            Period averages and recording cadence describe your entries only.
+                        </p>
+                    </div>
+                </header>
+
+                <div class="insights-grid">
+                    {% for series in health_insights.series %}
+                        <article class="insight-card">
+                            <h3>{{ series.label }} ({{ series.unit }})</h3>
+                            {% if series.has_measurements %}
+                                <ul class="insight-period-list">
+                                    {% for point in series.points %}
+                                        {% if point.measurement_count %}
+                                            <li>
+                                                <span>
+                                                    <strong>{{ point.label }}</strong>
+                                                    <small>{{ point.measurement_count }} measurement{% if point.measurement_count != 1 %}s{% endif %}</small>
+                                                </span>
+                                                <span>
+                                                    {% for row in point.statistic_rows %}
+                                                        <span class="insight-stat">{{ row.label }}: {{ row.value|floatformat:1 }} {{ series.unit }}</span>
+                                                    {% endfor %}
+                                                </span>
+                                            </li>
+                                        {% endif %}
+                                    {% endfor %}
+                                </ul>
+                            {% else %}
+                                <p class="insight-empty">No recorded measurements to summarize.</p>
+                            {% endif %}
+                        </article>
+                    {% endfor %}
+                </div>
+
+                <div class="insights-grid">
+                    <article class="insight-card">
+                        <h3>Previous-period comparison</h3>
+                        <p class="insight-help">
+                            Compares this selected date range with the immediately preceding range of equal length.
+                        </p>
+                        <ul class="insight-detail-list">
+                            {% for comparison in health_insights.comparisons %}
+                                <li>
+                                    <strong>{{ comparison.label }} ({{ comparison.unit }})</strong>
+                                    <span>
+                                        Measurements: {{ comparison.current.measurement_count }} current,
+                                        {{ comparison.previous.measurement_count }} previous;
+                                        count change {{ comparison.measurement_count_change }}
+                                    </span>
+                                    {% if comparison.current.measurement_count and comparison.previous.measurement_count %}
+                                        {% for row in comparison.statistic_rows %}
+                                            <span>
+                                                {{ row.label }}: {{ row.previous|floatformat:1 }} →
+                                                {{ row.current|floatformat:1 }} {{ comparison.unit }}
+                                                (change {{ row.change|floatformat:1 }})
+                                            </span>
+                                        {% endfor %}
+                                    {% else %}
+                                        <span>Metric changes are unavailable without measurements in both periods.</span>
+                                    {% endif %}
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </article>
+
+                    <article class="insight-card">
+                        <h3>Recording cadence</h3>
+                        <p class="insight-help">
+                            Cadence describes when entries were recorded; it does not assess health or measurement quality.
+                        </p>
+                        <ul class="insight-detail-list">
+                            {% for item in health_insights.consistency %}
+                                <li>
+                                    <strong>{{ item.label }} ({{ item.unit }})</strong>
+                                    <span>{{ item.measurement_count }} measurements across {{ item.active_days }} recording days</span>
+                                    {% if item.median_gap_days != None %}
+                                        <span>Median gap between measurements: {{ item.median_gap_days|floatformat:1 }} days</span>
+                                    {% else %}
+                                        <span>Not enough timestamps to calculate a gap.</span>
+                                    {% endif %}
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </article>
+                </div>
+
+                <article class="insight-card trend-summary-card">
+                    <h3>First and latest recorded measurements</h3>
+                    <div class="insights-grid">
+                        {% for summary in health_insights.trend_summaries %}
+                            <section class="trend-summary">
+                                <h4>{{ summary.label }} ({{ summary.unit }})</h4>
+                                {% if summary.measurement_count %}
+                                    {% if summary.record_type == 'blood_pressure' %}
+                                        <p>Systolic: {{ summary.first.systolic|floatformat:1 }} → {{ summary.last.systolic|floatformat:1 }} {{ summary.unit }} (change {{ summary.absolute_change.systolic|floatformat:1 }})</p>
+                                        <p>Diastolic: {{ summary.first.diastolic|floatformat:1 }} → {{ summary.last.diastolic|floatformat:1 }} {{ summary.unit }} (change {{ summary.absolute_change.diastolic|floatformat:1 }})</p>
+                                    {% else %}
+                                        <p>{{ summary.first.value|floatformat:1 }} → {{ summary.last.value|floatformat:1 }} {{ summary.unit }} (change {{ summary.absolute_change.value|floatformat:1 }})</p>
+                                    {% endif %}
+                                    <small>{{ summary.measurement_count }} measurements, chronological order</small>
+                                {% else %}
+                                    <p class="insight-empty">No recorded measurements to summarize.</p>
+                                {% endif %}
+                            </section>
+                        {% endfor %}
+                    </div>
+                </article>
+            </section>
+
             <section class="analytics-grid" aria-label="Your health metric analytics">
                 {% for section in chart_sections %}
                     <article class="analytics-card">

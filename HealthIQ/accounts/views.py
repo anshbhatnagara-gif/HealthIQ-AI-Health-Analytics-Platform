@@ -12,6 +12,7 @@ from analytics_engine.services import (
     build_blood_pressure_chart,
     build_body_temperature_chart,
     build_heart_rate_chart,
+    get_user_health_insights,
 )
 
 from .forms import ProfileEditForm
@@ -35,7 +36,10 @@ def dashboard(request):
     total_records = 0
 
     if filters_valid:
-        date_range = date_range_form.cleaned_data if filter_submitted else {}
+        date_range = (
+            dict(date_range_form.cleaned_data) if filter_submitted else {}
+        )
+        period = date_range.pop('period', 'month') or 'month'
         chart_definitions = (
             ('blood-pressure', 'Blood Pressure', build_blood_pressure_chart),
             ('heart-rate', 'Heart Rate', build_heart_rate_chart),
@@ -66,6 +70,14 @@ def dashboard(request):
                     'plots': plots,
                 }
             )
+        health_insights = get_user_health_insights(
+            request.user,
+            period=period,
+            start_date=date_range.get('start_date'),
+            end_date=date_range.get('end_date'),
+        )
+    else:
+        health_insights = None
 
     return render(
         request,
@@ -76,6 +88,7 @@ def dashboard(request):
             'filter_submitted': filter_submitted,
             'analytics_available': filters_valid,
             'chart_sections': chart_sections,
+            'health_insights': health_insights,
             'total_records': total_records,
         },
     )

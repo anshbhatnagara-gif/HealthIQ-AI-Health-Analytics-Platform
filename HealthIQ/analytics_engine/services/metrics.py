@@ -38,7 +38,7 @@ _METRIC_UNITS = {
 }
 
 
-def _valid_unit_records(
+def filter_valid_metric_records(
     dataframe: pd.DataFrame,
     record_type: str,
     unit: str,
@@ -140,7 +140,7 @@ def _get_metric_analytics(
 
     unit_results: list[UnitMetricAnalytics] = []
     for unit in _METRIC_UNITS[record_type]:
-        group = _valid_unit_records(dataframe, record_type, unit)
+        group = filter_valid_metric_records(dataframe, record_type, unit)
         if group.empty:
             continue
 

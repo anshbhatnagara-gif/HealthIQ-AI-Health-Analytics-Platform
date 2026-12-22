@@ -343,7 +343,8 @@ body {
     gap: 0 14px;
 }
 
-.analytics-filter-form input[type="date"] {
+.analytics-filter-form input[type="date"],
+.analytics-filter-form select {
     width: 100%;
     min-height: 46px;
     border: 1px solid var(--healthiq-border);
@@ -352,6 +353,92 @@ body {
     color: var(--healthiq-ink);
     background: white;
     font: inherit;
+}
+
+.insights-section {
+    display: grid;
+    gap: 16px;
+    margin: 0 0 22px;
+}
+
+.insights-header,
+.insight-card {
+    min-width: 0;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 16px;
+    padding: 18px;
+    background: white;
+}
+
+.insights-header h2,
+.insight-card h3,
+.trend-summary h4 {
+    margin: 4px 0 8px;
+}
+
+.insights-header p:not(.eyebrow),
+.insight-help,
+.insight-empty,
+.trend-summary small {
+    color: var(--healthiq-muted);
+}
+
+.insights-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.insight-period-list,
+.insight-detail-list {
+    display: grid;
+    gap: 10px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.insight-period-list li,
+.insight-detail-list li,
+.trend-summary {
+    min-width: 0;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 11px;
+    background: #fbfdff;
+}
+
+.insight-period-list li,
+.insight-detail-list li {
+    display: grid;
+    gap: 7px;
+}
+
+.insight-period-list li > span,
+.insight-detail-list li > span {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    overflow-wrap: anywhere;
+}
+
+.insight-period-list small,
+.insight-stat {
+    color: var(--healthiq-muted);
+    font-size: 13px;
+}
+
+.insight-detail-list li > strong {
+    font-size: 14px;
+}
+
+.trend-summary-card > .insights-grid {
+    margin-top: 12px;
+}
+
+.trend-summary p {
+    margin: 8px 0;
+    overflow-wrap: anywhere;
 }
 
 .analytics-filter-actions {
@@ -884,7 +971,8 @@ body {
     }
 
     .analytics-filter,
-    .analytics-grid {
+    .analytics-grid,
+    .insights-grid {
         grid-template-columns: 1fr;
     }
 

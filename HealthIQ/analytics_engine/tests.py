@@ -1,4 +1,4 @@
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 import json
 from unittest.mock import patch
@@ -23,6 +23,7 @@ from .services import (
     get_blood_pressure_analytics,
     get_body_temperature_analytics,
     get_heart_rate_analytics,
+    get_user_health_insights,
     get_user_record_time_series,
     get_user_records_dataframe,
     get_user_records_queryset,
@@ -791,3 +792,382 @@ class AnalyticsRecordServicesTests(TestCase):
 
         self.assertEqual(payload['measurement_count'], 1)
         self.assertEqual(payload['figures'][0]['figure']['data'][0]['y'], [64.0])
+
+
+class HealthInsightsTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            email='insights-owner@example.test',
+            password='Insights-Test-Password-123!',
+        )
+        self.other_user = user_model.objects.create_user(
+            email='insights-other@example.test',
+            password='Insights-Test-Password-456!',
+        )
+        self.today = timezone.localdate()
+
+    def create_record(
+        self,
+        record_type,
+        day,
+        *,
+        user=None,
+        value=Decimal('72'),
+        systolic=120,
+        diastolic=80,
+        unit=None,
+        notes='Private synthetic insight note',
+    ):
+        units = {
+            HealthRecord.RecordType.BLOOD_PRESSURE: HealthRecord.Unit.MMHG,
+            HealthRecord.RecordType.HEART_RATE: HealthRecord.Unit.BPM,
+            HealthRecord.RecordType.BLOOD_GLUCOSE: HealthRecord.Unit.MG_DL,
+            HealthRecord.RecordType.BODY_TEMPERATURE: HealthRecord.Unit.CELSIUS,
+        }
+        fields = {
+            'user': user or self.user,
+            'record_type': record_type,
+            'recorded_at': timezone.make_aware(
+                datetime.combine(day, time(12)),
+                timezone.get_current_timezone(),
+            ),
+            'unit': unit or units[record_type],
+            'notes': notes,
+        }
+        if record_type == HealthRecord.RecordType.BLOOD_PRESSURE:
+            fields.update(
+                systolic=systolic,
+                diastolic=diastolic,
+                measurement_value=None,
+            )
+        else:
+            fields.update(
+                systolic=None,
+                diastolic=None,
+                measurement_value=value,
+            )
+        return HealthRecord.objects.create(**fields)
+
+    def get_series(self, insights, record_type, unit):
+        return next(
+            item
+            for item in insights['series']
+            if item['record_type'] == record_type and item['unit'] == unit
+        )
+
+    def get_item(self, items, record_type, unit):
+        return next(
+            item
+            for item in items
+            if item['record_type'] == record_type and item['unit'] == unit
+        )
+
+    def test_weekly_trends_keep_blood_pressure_components_separate(self):
+        start_date = self.today - timedelta(days=self.today.weekday(), weeks=2)
+        end_date = start_date + timedelta(days=13)
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            start_date,
+            value=Decimal('60'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            start_date + timedelta(days=6),
+            value=Decimal('80'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            start_date + timedelta(days=7),
+            value=Decimal('100'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.BLOOD_PRESSURE,
+            start_date,
+            systolic=120,
+            diastolic=80,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BLOOD_PRESSURE,
+            start_date + timedelta(days=7),
+            systolic=130,
+            diastolic=90,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BLOOD_GLUCOSE,
+            start_date + timedelta(days=2),
+            value=Decimal('105'),
+        )
+
+        insights = get_user_health_insights(
+            self.user,
+            start_date=start_date,
+            end_date=end_date,
+            period='week',
+        )
+        heart_rate = self.get_series(
+            insights,
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+        blood_pressure = self.get_series(
+            insights,
+            HealthRecord.RecordType.BLOOD_PRESSURE,
+            HealthRecord.Unit.MMHG,
+        )
+        blood_glucose = self.get_series(
+            insights,
+            HealthRecord.RecordType.BLOOD_GLUCOSE,
+            HealthRecord.Unit.MG_DL,
+        )
+        heart_summary = self.get_item(
+            insights['trend_summaries'],
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+
+        self.assertEqual([point['measurement_count'] for point in heart_rate['points']], [2, 1])
+        self.assertEqual(heart_rate['points'][0]['statistics']['average'], 70.0)
+        self.assertEqual(blood_pressure['points'][0]['statistics']['average_systolic'], 120.0)
+        self.assertEqual(blood_pressure['points'][1]['statistics']['average_diastolic'], 90.0)
+        self.assertEqual(blood_glucose['points'][0]['statistics']['average'], 105.0)
+        self.assertEqual(heart_summary['first']['value'], 60.0)
+        self.assertEqual(heart_summary['last']['value'], 100.0)
+        self.assertEqual(heart_summary['absolute_change']['value'], 40.0)
+
+    def test_monthly_trends_keep_temperature_units_separate(self):
+        current_month = self.today.replace(day=1)
+        start_date = current_month.replace(
+            year=current_month.year - 1 if current_month.month == 1 else current_month.year,
+            month=12 if current_month.month == 1 else current_month.month - 1,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            start_date,
+            value=Decimal('36.5'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            self.today,
+            value=Decimal('98.6'),
+            unit=HealthRecord.Unit.FAHRENHEIT,
+        )
+
+        insights = get_user_health_insights(
+            self.user,
+            start_date=start_date,
+            end_date=self.today,
+            period='month',
+        )
+        celsius = self.get_series(
+            insights,
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            HealthRecord.Unit.CELSIUS,
+        )
+        fahrenheit = self.get_series(
+            insights,
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            HealthRecord.Unit.FAHRENHEIT,
+        )
+
+        self.assertEqual(celsius['points'][0]['statistics']['average'], 36.5)
+        self.assertEqual(celsius['points'][-1]['measurement_count'], 0)
+        self.assertEqual(fahrenheit['points'][0]['measurement_count'], 0)
+        self.assertEqual(fahrenheit['points'][-1]['statistics']['average'], 98.6)
+
+    def test_previous_period_comparison_and_recording_cadence(self):
+        start_date = self.today - timedelta(days=3)
+        end_date = self.today - timedelta(days=2)
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            start_date - timedelta(days=1),
+            value=Decimal('60'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            start_date,
+            value=Decimal('80'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            start_date + timedelta(days=1),
+            value=Decimal('100'),
+        )
+
+        insights = get_user_health_insights(
+            self.user,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        comparison = self.get_item(
+            insights['comparisons'],
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+        consistency = self.get_item(
+            insights['consistency'],
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+
+        self.assertEqual(comparison['current']['measurement_count'], 2)
+        self.assertEqual(comparison['previous']['measurement_count'], 1)
+        self.assertEqual(comparison['measurement_count_change'], 1)
+        self.assertEqual(comparison['statistic_rows'][0]['change'], 30.0)
+        self.assertEqual(consistency['measurement_count'], 2)
+        self.assertEqual(consistency['active_days'], 2)
+        self.assertEqual(consistency['median_gap_days'], 1.0)
+
+    def test_empty_and_single_record_histories_are_explicit(self):
+        start_date = self.today - timedelta(days=5)
+        empty = get_user_health_insights(
+            self.user,
+            start_date=start_date,
+            end_date=self.today,
+            period='week',
+        )
+        empty_series = self.get_series(
+            empty,
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+        empty_consistency = self.get_item(
+            empty['consistency'],
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+        self.assertFalse(empty_series['has_measurements'])
+        self.assertTrue(all(point['measurement_count'] == 0 for point in empty_series['points']))
+        self.assertEqual(empty_consistency['active_days'], 0)
+        self.assertIsNone(empty_consistency['median_gap_days'])
+
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.today - timedelta(days=1),
+            value=Decimal('72'),
+        )
+        single = get_user_health_insights(
+            self.user,
+            start_date=start_date,
+            end_date=self.today,
+        )
+        single_consistency = self.get_item(
+            single['consistency'],
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+        self.assertEqual(single_consistency['measurement_count'], 1)
+        self.assertIsNone(single_consistency['median_gap_days'])
+        heart_rate_comparison = self.get_item(
+            single['comparisons'],
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+        self.assertEqual(heart_rate_comparison['previous']['measurement_count'], 0)
+        self.assertIsNone(heart_rate_comparison['statistic_rows'][0]['change'])
+
+    def test_user_isolation_and_output_exclude_private_identifiers(self):
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.today - timedelta(days=1),
+            value=Decimal('65'),
+            notes='Owner-only synthetic note',
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.today - timedelta(days=1),
+            user=self.other_user,
+            value=Decimal('190'),
+            notes='Other-owner synthetic note',
+        )
+
+        insights = get_user_health_insights(
+            self.user,
+            start_date=self.today - timedelta(days=7),
+            end_date=self.today,
+        )
+        serialized = json.dumps(insights, allow_nan=False)
+        heart_rate = self.get_series(
+            insights,
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+
+        self.assertEqual(sum(p['measurement_count'] for p in heart_rate['points']), 1)
+        self.assertNotIn('Owner-only synthetic note', serialized)
+        self.assertNotIn('Other-owner synthetic note', serialized)
+        self.assertNotIn(self.user.email, serialized)
+        self.assertNotIn(self.other_user.email, serialized)
+        self.assertNotIn('record_id', serialized)
+        self.assertNotIn('user_id', serialized)
+
+    def test_invalid_period_dates_and_anonymous_access_are_rejected(self):
+        with self.assertRaises(ValidationError):
+            get_user_health_insights(
+                self.user,
+                start_date=self.today,
+                end_date=self.today,
+                period='year',
+            )
+        with self.assertRaises(ValidationError):
+            get_user_health_insights(
+                self.user,
+                start_date=self.today,
+                end_date=self.today - timedelta(days=1),
+            )
+        with self.assertRaises(PermissionDenied):
+            get_user_health_insights(
+                AnonymousUser(),
+                start_date=self.today,
+                end_date=self.today,
+            )
+        with self.assertRaises(ValidationError):
+            get_user_health_insights(
+                self.user,
+                start_date=date.min,
+                end_date=date.min,
+            )
+
+    def test_non_finite_measurements_are_ignored_without_mutating_input(self):
+        dataframe = pd.DataFrame(
+            [
+                {
+                    'record_id': 1,
+                    'record_type': HealthRecord.RecordType.HEART_RATE,
+                    'recorded_at': pd.Timestamp(timezone.now()),
+                    'systolic': None,
+                    'diastolic': None,
+                    'measurement_value': np.inf,
+                    'unit': HealthRecord.Unit.BPM,
+                },
+                {
+                    'record_id': 2,
+                    'record_type': HealthRecord.RecordType.HEART_RATE,
+                    'recorded_at': pd.Timestamp(timezone.now()),
+                    'systolic': None,
+                    'diastolic': None,
+                    'measurement_value': np.nan,
+                    'unit': HealthRecord.Unit.BPM,
+                },
+            ],
+            columns=DATAFRAME_COLUMNS,
+        )
+        original = dataframe.copy(deep=True)
+        with patch(
+            'analytics_engine.services.insights.get_user_records_dataframe',
+            return_value=dataframe,
+        ):
+            insights = get_user_health_insights(
+                self.user,
+                start_date=self.today - timedelta(days=1),
+                end_date=self.today,
+            )
+
+        heart_rate = self.get_series(
+            insights,
+            HealthRecord.RecordType.HEART_RATE,
+            HealthRecord.Unit.BPM,
+        )
+        self.assertEqual(sum(p['measurement_count'] for p in heart_rate['points']), 0)
+        pd.testing.assert_frame_equal(dataframe, original)
