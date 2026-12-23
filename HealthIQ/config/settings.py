@@ -13,8 +13,22 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _environment_bool(name, default):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {'true', '1', 'yes', 'on'}:
+        return True
+    if normalized in {'false', '0', 'no', 'off'}:
+        return False
+    raise ImproperlyConfigured(f'{name} must be set to true or false.')
 
 
 # Quick-start development settings - unsuitable for production
@@ -27,9 +41,44 @@ if not SECRET_KEY:
     )
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = _environment_bool('DJANGO_DEBUG', True)
 
-ALLOWED_HOSTS = []
+configured_hosts = os.environ.get('DJANGO_ALLOWED_HOSTS', '')
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in configured_hosts.split(',')
+    if host.strip()
+]
+if not ALLOWED_HOSTS:
+    if DEBUG:
+        ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]', 'testserver']
+    else:
+        raise ImproperlyConfigured(
+            'DJANGO_ALLOWED_HOSTS must be set when DJANGO_DEBUG is false.'
+        )
+if not DEBUG and '*' in ALLOWED_HOSTS:
+    raise ImproperlyConfigured(
+        'DJANGO_ALLOWED_HOSTS must list explicit hosts in production.'
+    )
+
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_SSL_REDIRECT = _environment_bool('DJANGO_SECURE_SSL_REDIRECT', False)
+try:
+    SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_SECURE_HSTS_SECONDS', '0'))
+except ValueError as error:
+    raise ImproperlyConfigured(
+        'DJANGO_SECURE_HSTS_SECONDS must be a non-negative integer.'
+    ) from error
+if SECURE_HSTS_SECONDS < 0:
+    raise ImproperlyConfigured(
+        'DJANGO_SECURE_HSTS_SECONDS must be a non-negative integer.'
+    )
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _environment_bool(
+    'DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS',
+    False,
+)
+SECURE_HSTS_PRELOAD = _environment_bool('DJANGO_SECURE_HSTS_PRELOAD', False)
 
 
 # Application definition

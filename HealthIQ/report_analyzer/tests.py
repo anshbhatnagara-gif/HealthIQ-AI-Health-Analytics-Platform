@@ -6,12 +6,13 @@ import pymupdf
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 
 from .constants import MAX_PDF_SIZE_BYTES
 from .forms import HealthReportUploadForm
 from .models import HealthReport
+from .services.pdf import PdfResourceLimitError
 from .services.pdf import (
     PdfProcessingError,
     extract_pdf_text,
@@ -210,6 +211,47 @@ class HealthReportTests(TestCase):
         self.assertIn('100 MB or smaller', form.errors['file'][0])
         self.assertFalse(HealthReport.objects.exists())
 
+    def test_upload_form_checks_actual_size_not_only_reported_size(self):
+        content = self.make_pdf('Synthetic report that exceeds the test limit.')
+        self.assertGreater(len(content), 100)
+        uploaded_file = SizedPdfUpload(
+            'misreported-size.pdf',
+            content,
+            reported_size=10,
+        )
+
+        with (
+            patch('report_analyzer.forms.MAX_PDF_SIZE_BYTES', 100),
+            patch('report_analyzer.services.pdf.MAX_PDF_SIZE_BYTES', 100),
+        ):
+            form = HealthReportUploadForm(files={'file': uploaded_file})
+            form_is_valid = form.is_valid()
+
+        self.assertFalse(form_is_valid)
+        self.assertIn('100 MB or smaller', form.errors['file'][0])
+        self.assertFalse(HealthReport.objects.exists())
+
+    def test_upload_rejects_pdfs_over_page_limit(self):
+        content = self.make_pdf('First page', 'Second page')
+        with patch('report_analyzer.services.pdf.MAX_PDF_PAGE_COUNT', 1):
+            response = self.upload(content, name='too-many-pages.pdf')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '1 page or fewer')
+        self.assertFalse(HealthReport.objects.exists())
+
+    def test_extraction_rejects_text_over_limit_without_truncating(self):
+        content = self.make_pdf('This extracted text is over the limit.')
+        with patch(
+            'report_analyzer.services.pdf.MAX_EXTRACTED_TEXT_CHARACTERS',
+            10,
+        ):
+            with self.assertRaisesRegex(
+                PdfResourceLimitError,
+                'text was not truncated',
+            ):
+                extract_pdf_text(content)
+
     def test_upload_rejects_encrypted_pdf(self):
         response = self.upload(self.make_encrypted_pdf(), name='encrypted.pdf')
 
@@ -235,7 +277,7 @@ class HealthReportTests(TestCase):
             self.client.get(
                 reverse('report_analyzer:detail', kwargs={'pk': report.pk})
             ),
-            'Scanned PDFs and PDFs without selectable text are unsupported',
+            'Scanned PDFs and PDFs without selectable text, malformed PDFs',
         )
 
     def test_processing_failure_marks_report_failed(self):
@@ -252,7 +294,25 @@ class HealthReportTests(TestCase):
         self.assertEqual(report.status, HealthReport.Status.FAILED)
         self.assertEqual(report.extracted_text, '')
         self.assertIsNone(report.page_count)
-        self.assertIsNone(report.processed_at)
+        self.assertIsNotNone(report.processed_at)
+
+    def test_unexpected_processing_exception_marks_report_failed(self):
+        report = self.create_report()
+
+        with patch(
+            'report_analyzer.services.pdf.extract_pdf_text',
+            side_effect=RuntimeError('Sensitive parser details'),
+        ):
+            with self.assertRaises(PdfProcessingError) as raised:
+                process_health_report(report)
+
+        report.refresh_from_db()
+        self.assertEqual(report.status, HealthReport.Status.FAILED)
+        self.assertEqual(report.extracted_text, '')
+        self.assertIsNone(report.page_count)
+        self.assertIsNotNone(report.processed_at)
+        self.assertNotIn('Sensitive parser details', str(raised.exception))
+        self.assertIsInstance(raised.exception.__cause__, RuntimeError)
 
     def test_list_detail_and_download_are_scoped_to_report_owner(self):
         pdf_content = self.make_pdf('Synthetic report text')
@@ -317,6 +377,36 @@ class HealthReportTests(TestCase):
         )
         self.assertEqual(delete_response.status_code, 302)
 
+    def test_missing_report_file_returns_404(self):
+        report = self.create_report()
+        Path(report.file.path).unlink()
+
+        response = self.client.get(
+            reverse('report_analyzer:download', kwargs={'pk': report.pk})
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertNotContains(response, 'private_report_uploads', status_code=404)
+
+    def test_unreadable_report_file_shows_safe_message(self):
+        report = self.create_report()
+        detail_url = reverse(
+            'report_analyzer:detail',
+            kwargs={'pk': report.pk},
+        )
+        with patch(
+            'report_analyzer.storage.PrivateReportStorage._open',
+            side_effect=PermissionError('Sensitive filesystem path'),
+        ):
+            response = self.client.get(
+                reverse('report_analyzer:download', kwargs={'pk': report.pk}),
+                follow=True,
+            )
+
+        self.assertRedirects(response, detail_url)
+        self.assertContains(response, 'cannot be read right now')
+        self.assertNotContains(response, 'Sensitive filesystem path')
+
     def test_delete_is_post_only_and_removes_private_file(self):
         report = self.create_report()
         file_path = Path(report.file.path)
@@ -335,6 +425,37 @@ class HealthReportTests(TestCase):
         self.assertRedirects(post_response, self.list_url)
         self.assertFalse(HealthReport.objects.filter(pk=report.pk).exists())
         self.assertFalse(file_path.exists())
+
+    def test_delete_storage_error_preserves_report_row(self):
+        report = self.create_report()
+        detail_url = reverse(
+            'report_analyzer:detail',
+            kwargs={'pk': report.pk},
+        )
+        with patch(
+            'report_analyzer.storage.PrivateReportStorage.delete',
+            side_effect=PermissionError('Sensitive filesystem path'),
+        ):
+            response = self.client.post(
+                reverse('report_analyzer:delete', kwargs={'pk': report.pk}),
+                follow=True,
+            )
+
+        self.assertRedirects(response, detail_url)
+        self.assertContains(response, 'report was not removed')
+        self.assertTrue(HealthReport.objects.filter(pk=report.pk).exists())
+
+    def test_report_delete_requires_csrf_token(self):
+        report = self.create_report()
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.user)
+
+        response = csrf_client.post(
+            reverse('report_analyzer:delete', kwargs={'pk': report.pk})
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(HealthReport.objects.filter(pk=report.pk).exists())
 
     def test_dashboard_links_to_reports_and_shows_owner_count(self):
         response = self.client.get(reverse('accounts:dashboard'))

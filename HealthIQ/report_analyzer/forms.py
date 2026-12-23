@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.utils.text import get_valid_filename
 
 from .constants import MAX_PDF_SIZE_BYTES
-from .services.pdf import PdfProcessingError, validate_pdf_content
+from .services.pdf import PdfProcessingError, validate_pdf_upload
 
 
 def sanitize_original_filename(filename):
@@ -35,16 +35,8 @@ class HealthReportUploadForm(forms.Form):
             raise ValidationError('PDF reports must be 100 MB or smaller.')
 
         try:
-            content = uploaded_file.read(MAX_PDF_SIZE_BYTES + 1)
-        finally:
-            uploaded_file.seek(0)
-
-        if len(content) > MAX_PDF_SIZE_BYTES:
-            raise ValidationError('PDF reports must be 100 MB or smaller.')
-
-        try:
             original_filename = sanitize_original_filename(uploaded_file.name)
-            validate_pdf_content(content)
+            validate_pdf_upload(uploaded_file)
         except PdfProcessingError as error:
             raise ValidationError(str(error)) from error
         except ValidationError:

@@ -17,13 +17,16 @@
                 <div><dt>Pages</dt><dd>{{ report.page_count }}</dd></div>
             {% endif %}
             {% if report.processed_at %}
-                <div><dt>Processed</dt><dd>{{ report.processed_at|date:"N j, Y, P" }}</dd></div>
+                <div>
+                    <dt>{% if report.status == 'failed' %}Processing ended{% else %}Processed{% endif %}</dt>
+                    <dd>{{ report.processed_at|date:"N j, Y, P" }}</dd>
+                </div>
             {% endif %}
         </dl>
 
         {% if report.status == 'failed' %}
             <div class="report-empty" role="status">
-                <p>Text extraction was unsuccessful. Scanned PDFs and PDFs without selectable text are unsupported; OCR is not available.</p>
+                <p>Text extraction could not be completed. Scanned PDFs and PDFs without selectable text, malformed PDFs, and reports exceeding processing limits are unsupported; OCR is not available.</p>
             </div>
         {% elif report.extracted_text %}
             <section class="report-extracted-text" aria-labelledby="extracted-text-title">

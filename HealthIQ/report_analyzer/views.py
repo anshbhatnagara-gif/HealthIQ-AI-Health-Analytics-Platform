@@ -52,6 +52,12 @@ def report_download(request, pk):
         report_file = report.file.open('rb')
     except FileNotFoundError as error:
         raise Http404('The report file is no longer available.') from error
+    except OSError:
+        messages.error(
+            request,
+            'The report file cannot be read right now. Please try again later.',
+        )
+        return redirect('report_analyzer:detail', pk=report.pk)
 
     response = FileResponse(
         report_file,
@@ -67,6 +73,15 @@ def report_download(request, pk):
 @require_POST
 def report_delete(request, pk):
     report = get_object_or_404(HealthReport, pk=pk, user=request.user)
+    if report.file:
+        try:
+            report.file.delete(save=False)
+        except OSError:
+            messages.error(
+                request,
+                'The report file could not be deleted. The report was not removed.',
+            )
+            return redirect('report_analyzer:detail', pk=report.pk)
     report.delete()
     messages.success(request, 'The report was deleted.')
     return redirect('report_analyzer:list')
