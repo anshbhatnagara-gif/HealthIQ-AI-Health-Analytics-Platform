@@ -14,6 +14,7 @@
             <a class="nav-active" href="{% url 'accounts:dashboard' %}">Overview</a>
             <a href="{% url 'health_profiles:detail' %}">Health profile</a>
             <a href="{% url 'health_records:list' %}">Health records</a>
+            <a href="{% url 'report_analyzer:list' %}">Health reports</a>
             <a href="{% url 'accounts:profile' %}">Profile</a>
             <a href="{% url 'accounts:account-settings' %}">Account settings</a>
         </nav>
@@ -39,8 +40,8 @@
             </article>
             <article class="metric-card">
                 <p>Reports</p>
-                <strong>0</strong>
-                <span>Analysis reports will appear here</span>
+                <strong>{{ report_count }}</strong>
+                <a class="report-dashboard-link" href="{% url 'report_analyzer:list' %}">Manage reports</a>
             </article>
             <article class="metric-card">
                 <p>Account status</p>

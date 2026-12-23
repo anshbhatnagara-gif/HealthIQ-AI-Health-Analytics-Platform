@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}My health reports | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card auth-card-wide report-list-card">
+        <header class="auth-heading">
+            <p class="eyebrow">Private health reports</p>
+            <h1>My reports</h1>
+            <p>Only reports uploaded to your account appear here.</p>
+        </header>
+
+        <p><a class="primary-button report-button-link" href="{% url 'report_analyzer:upload' %}">Upload a PDF</a></p>
+
+        {% if reports %}
+            <ul class="report-list">
+                {% for report in reports %}
+                    <li>
+                        <div>
+                            <a href="{% url 'report_analyzer:detail' report.pk %}">{{ report.original_filename }}</a>
+                            <small>{{ report.uploaded_at|date:"N j, Y, P" }} · {{ report.get_status_display }}</small>
+                        </div>
+                        <a class="secondary-button" href="{% url 'report_analyzer:detail' report.pk %}">View</a>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <div class="report-empty" role="status">
+                <h2>No reports yet</h2>
+                <p>Upload a PDF to keep it privately associated with your account.</p>
+            </div>
+        {% endif %}
+
+        <p class="report-page-links">
+            <a href="{% url 'accounts:dashboard' %}">Back to dashboard</a>
+        </p>
+    </div>
+</section>
+{% endblock %}

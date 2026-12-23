@@ -825,13 +825,18 @@ class HealthInsightsTests(TestCase):
             HealthRecord.RecordType.BLOOD_GLUCOSE: HealthRecord.Unit.MG_DL,
             HealthRecord.RecordType.BODY_TEMPERATURE: HealthRecord.Unit.CELSIUS,
         }
+        recorded_at = (
+            timezone.now() - timedelta(minutes=1)
+            if day == timezone.localdate()
+            else timezone.make_aware(
+                datetime.combine(day, time(12)),
+                timezone.get_current_timezone(),
+            )
+        )
         fields = {
             'user': user or self.user,
             'record_type': record_type,
-            'recorded_at': timezone.make_aware(
-                datetime.combine(day, time(12)),
-                timezone.get_current_timezone(),
-            ),
+            'recorded_at': recorded_at,
             'unit': unit or units[record_type],
             'notes': notes,
         }

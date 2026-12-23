@@ -536,6 +536,143 @@ body {
     min-height: 300px;
 }
 
+.report-dashboard-link,
+.report-page-links a {
+    color: var(--healthiq-blue-dark);
+    font-weight: 700;
+}
+
+.report-list-card,
+.report-detail-card {
+    width: min(100%, 900px);
+}
+
+.report-button-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    padding: 12px 18px;
+    text-decoration: none;
+}
+
+.report-list {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.report-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 12px;
+    padding: 14px;
+    background: #fbfdff;
+}
+
+.report-list li > div {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.report-list li > div a {
+    color: var(--healthiq-ink);
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.report-list small,
+.report-privacy-note {
+    color: var(--healthiq-muted);
+}
+
+.report-empty {
+    border: 1px dashed #c7d4e4;
+    border-radius: 12px;
+    margin: 18px 0;
+    padding: 18px;
+    background: #fbfdff;
+}
+
+.report-empty h2,
+.report-empty p {
+    margin: 0;
+}
+
+.report-empty p {
+    color: var(--healthiq-muted);
+}
+
+.report-metadata {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin: 0 0 20px;
+}
+
+.report-metadata div {
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 12px;
+}
+
+.report-metadata dt {
+    color: var(--healthiq-muted);
+    font-size: 13px;
+}
+
+.report-metadata dd {
+    margin: 5px 0 0;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.report-extracted-text {
+    margin: 20px 0;
+}
+
+.report-extracted-text pre {
+    max-height: 60vh;
+    overflow: auto;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 16px;
+    background: #fbfdff;
+    font: 14px/1.6 "Segoe UI", Arial, sans-serif;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.report-actions,
+.report-page-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: 20px;
+}
+
+.report-delete-form {
+    margin-top: 12px;
+}
+
+.report-delete-button {
+    border: 0;
+    padding: 8px 0;
+    color: var(--healthiq-error);
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+}
+
 .analytics-empty {
     display: grid;
     justify-items: start;

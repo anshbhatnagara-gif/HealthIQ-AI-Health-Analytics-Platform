@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}{{ report.original_filename }} | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <article class="auth-card auth-card-wide report-detail-card">
+        <header class="auth-heading">
+            <p class="eyebrow">Private health report</p>
+            <h1>{{ report.original_filename }}</h1>
+            <p>Status: <strong>{{ report.get_status_display }}</strong></p>
+        </header>
+
+        <dl class="report-metadata">
+            <div><dt>Uploaded</dt><dd>{{ report.uploaded_at|date:"N j, Y, P" }}</dd></div>
+            {% if report.page_count != None %}
+                <div><dt>Pages</dt><dd>{{ report.page_count }}</dd></div>
+            {% endif %}
+            {% if report.processed_at %}
+                <div><dt>Processed</dt><dd>{{ report.processed_at|date:"N j, Y, P" }}</dd></div>
+            {% endif %}
+        </dl>
+
+        {% if report.status == 'failed' %}
+            <div class="report-empty" role="status">
+                <p>Text extraction was unsuccessful. Scanned PDFs and PDFs without selectable text are unsupported; OCR is not available.</p>
+            </div>
+        {% elif report.extracted_text %}
+            <section class="report-extracted-text" aria-labelledby="extracted-text-title">
+                <h2 id="extracted-text-title">Extracted text</h2>
+                <pre>{{ report.extracted_text }}</pre>
+            </section>
+        {% else %}
+            <p>Text extraction has not completed.</p>
+        {% endif %}
+
+        <div class="report-actions">
+            <a class="secondary-button" href="{% url 'report_analyzer:download' report.pk %}">Download PDF</a>
+            <a class="secondary-button" href="{% url 'report_analyzer:list' %}">All reports</a>
+        </div>
+        <form method="post" action="{% url 'report_analyzer:delete' report.pk %}" class="report-delete-form">
+            {% csrf_token %}
+            <button class="report-delete-button" type="submit">Delete report</button>
+        </form>
+        <p class="report-page-links"><a href="{% url 'accounts:dashboard' %}">Back to dashboard</a></p>
+    </article>
+</section>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Upload health report | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="auth-layout">
+    <div class="auth-card auth-card-wide">
+        <header class="auth-heading">
+            <p class="eyebrow">Private health reports</p>
+            <h1>Upload a PDF report</h1>
+            <p>PDF only, maximum 100 MB. Scanned PDFs are stored but cannot be text-extracted in this phase.</p>
+        </header>
+
+        <form method="post" enctype="multipart/form-data">
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+                <div class="form-errors" role="alert">
+                    {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+                </div>
+            {% endif %}
+            <div class="form-group">
+                <label for="{{ form.file.id_for_label }}">{{ form.file.label }}</label>
+                {{ form.file }}
+                {% for error in form.file.errors %}
+                    <p class="field-error" role="alert">{{ error }}</p>
+                {% endfor %}
+            </div>
+            <p class="report-privacy-note">
+                Files and extracted text are private to your account. Report text is descriptive data, not medical advice.
+            </p>
+            <button class="primary-button" type="submit">Upload report</button>
+        </form>
+
+        <p class="report-page-links">
+            <a href="{% url 'report_analyzer:list' %}">View my reports</a>
+            <a href="{% url 'accounts:dashboard' %}">Back to dashboard</a>
+        </p>
+    </div>
+</section>
+{% endblock %}

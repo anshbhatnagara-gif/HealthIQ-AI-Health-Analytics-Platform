@@ -24,6 +24,7 @@ local_settings.py
 # User uploaded media
 media/
 uploads/
+HealthIQ/private_report_uploads/
 
 # IDE
 .vscode/

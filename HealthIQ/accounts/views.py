@@ -14,6 +14,7 @@ from analytics_engine.services import (
     build_heart_rate_chart,
     get_user_health_insights,
 )
+from report_analyzer.models import HealthReport
 
 from .forms import ProfileEditForm
 
@@ -90,6 +91,7 @@ def dashboard(request):
             'chart_sections': chart_sections,
             'health_insights': health_insights,
             'total_records': total_records,
+            'report_count': HealthReport.objects.filter(user=request.user).count(),
         },
     )
 
