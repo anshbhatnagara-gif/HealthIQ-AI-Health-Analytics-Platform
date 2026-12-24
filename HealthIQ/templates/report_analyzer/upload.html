@@ -7,8 +7,14 @@
     <div class="auth-card auth-card-wide">
         <header class="auth-heading">
             <p class="eyebrow">Private health reports</p>
-            <h1>Upload a PDF report</h1>
-            <p>PDF only, maximum 100 MB and 500 pages. Extracted text is limited to 5,000,000 characters; reports exceeding the limit are rejected without truncation. Scanned PDFs cannot be text-extracted in this phase.</p>
+            <h1>Upload a medical report</h1>
+            <p>
+                Supported formats: PDF (up to 100 MB, 500 pages, 25 OCR pages),
+                JPG/JPEG, PNG, and WEBP (up to 20 MB, 8,000 × 8,000 pixels),
+                DOCX and XLSX (up to 25 MB). Macro-enabled (.docm, .xlsm) and legacy (.doc, .xls)
+                files are not supported. Extracted text is limited to 5,000,000 characters
+                without truncation.
+            </p>
         </header>
 
         <form method="post" enctype="multipart/form-data">
@@ -26,7 +32,10 @@
                 {% endfor %}
             </div>
             <p class="report-privacy-note">
-                Files and extracted text are private to your account. Report text is descriptive data, not medical advice.
+                Files and extracted text stay private to your account. Scanned PDFs and images
+                are processed locally using offline RapidOCR and ONNX Runtime only; no external
+                APIs or cloud uploads are used. Report text and explanations are educational only,
+                not medical advice.
             </p>
             <button class="primary-button" type="submit">Upload report</button>
         </form>

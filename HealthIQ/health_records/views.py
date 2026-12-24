@@ -3,6 +3,8 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
+from ai_engine.services.health_values import explain_health_record
+
 from .forms import HealthRecordForm
 from .models import HealthRecord
 
@@ -31,7 +33,14 @@ def health_record_create(request):
 @login_required
 def health_record_detail(request, pk):
     record = get_object_or_404(HealthRecord, pk=pk, user=request.user)
-    return render(request, 'health_records/health_record_detail.html', {'record': record})
+    return render(
+        request,
+        'health_records/health_record_detail.html',
+        {
+            'record': record,
+            'explanation_result': explain_health_record(record),
+        },
+    )
 
 
 @login_required

@@ -8,10 +8,13 @@
         <header class="auth-heading">
             <p class="eyebrow">Private health report</p>
             <h1>{{ report.original_filename }}</h1>
-            <p>Status: <strong>{{ report.get_status_display }}</strong></p>
+            <p>Processing status: <strong>{{ report.get_status_display }}</strong></p>
         </header>
 
         <dl class="report-metadata">
+            <div><dt>File format</dt><dd>{{ report.get_source_format_display }}</dd></div>
+            <div><dt>Extraction method</dt><dd>{% if report.extraction_method %}{{ report.get_extraction_method_display }}{% else %}Not completed{% endif %}</dd></div>
+            <div><dt>OCR status</dt><dd>{{ ocr_status_label }}</dd></div>
             <div><dt>Uploaded</dt><dd>{{ report.uploaded_at|date:"N j, Y, P" }}</dd></div>
             {% if report.page_count != None %}
                 <div><dt>Pages</dt><dd>{{ report.page_count }}</dd></div>
@@ -24,21 +27,156 @@
             {% endif %}
         </dl>
 
+        {% if report.ocr_used or report.status == 'failed' and report.ocr_warning %}
+            <div class="report-ocr-warning" role="alert">
+                <p>
+                    <strong>OCR notice ({{ ocr_status_label }}):</strong>
+                    {% if report.ocr_warning %}
+                        {{ report.ocr_warning }}
+                    {% else %}
+                        This report used local OCR (RapidOCR), which may misread digits, decimals, and units. Verify all values against the original file.
+                    {% endif %}
+                </p>
+            </div>
+        {% endif %}
+
         {% if report.status == 'failed' %}
             <div class="report-empty" role="status">
-                <p>Text extraction could not be completed. Scanned PDFs and PDFs without selectable text, malformed PDFs, and reports exceeding processing limits are unsupported; OCR is not available.</p>
+                <p>Text extraction could not be completed. Blank or unreadable pages, unavailable local OCR models, encrypted or malformed files, and reports exceeding processing limits cannot be processed.</p>
             </div>
         {% elif report.extracted_text %}
+            {% if structured_rows %}
+                <section class="report-structured-results" aria-labelledby="structured-results-title">
+                    <h2 id="structured-results-title">Extracted Lab Results</h2>
+                    <p>
+                        Review and correct any uncertain values before relying on the Report Explanation below.
+                        High OCR confidence does not medically verify a report. Saving edits never alters the original OCR text.
+                    </p>
+                    <form method="post" action="{% url 'report_analyzer:review_results' report.pk %}">
+                        {% csrf_token %}
+                        <div class="report-results-table-wrap">
+                        <table class="report-results-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Test</th>
+                                    <th scope="col">Result</th>
+                                    <th scope="col">Unit</th>
+                                    <th scope="col">Reference Range</th>
+                                    <th scope="col">Review Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in structured_rows %}
+                                    <tr>
+                                        <td>
+                                            <input type="text" name="test_name_{{ row.index }}" value="{{ row.test_name|default_if_none:'' }}" aria-label="Test name row {{ row.index|add:1 }}">
+                                        </td>
+                                        <td>
+                                            <input type="text" name="value_{{ row.index }}" value="{{ row.value|default_if_none:'' }}" aria-label="Result row {{ row.index|add:1 }}">
+                                            {% if row.flag %}
+                                                <small>({{ row.flag }})</small>
+                                            {% endif %}
+                                            <input type="hidden" name="flag_{{ row.index }}" value="{{ row.flag|default_if_none:'' }}">
+                                        </td>
+                                        <td>
+                                            <input type="text" name="unit_{{ row.index }}" value="{{ row.unit|default_if_none:'' }}" aria-label="Unit row {{ row.index|add:1 }}">
+                                        </td>
+                                        <td>
+                                            <input type="text" name="reference_range_{{ row.index }}" value="{{ row.reference_range|default_if_none:'' }}" aria-label="Reference range row {{ row.index|add:1 }}">
+                                        </td>
+                                        <td>
+                                            <strong>{{ row.status_display }}</strong>
+                                            {% if row.uncertainty %}
+                                                <small>{{ row.uncertainty }}</small>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        </div>
+                        <button class="secondary-button" type="submit">Save reviewed results</button>
+                    </form>
+                </section>
+            {% endif %}
+
             <section class="report-extracted-text" aria-labelledby="extracted-text-title">
-                <h2 id="extracted-text-title">Extracted text</h2>
+                <h2 id="extracted-text-title">Original extracted text</h2>
                 <pre>{{ report.extracted_text }}</pre>
             </section>
+
+            {% if review_form %}
+                <section class="report-review-section" aria-labelledby="review-text-title">
+                    <h2 id="review-text-title">Review and correct extracted text</h2>
+                    <p>
+                        {% if report.ocr_reviewed %}
+                            Reviewed text is currently used for the Report Explanation below. The original extracted text above is preserved for traceability.
+                        {% else %}
+                            Verify values, units, and labels against your original file. Saving reviewed text updates the Report Explanation below without altering the original extracted text.
+                        {% endif %}
+                    </p>
+                    <form method="post" action="{% url 'report_analyzer:review' report.pk %}">
+                        {% csrf_token %}
+                        <div class="form-group">
+                            <label for="{{ review_form.reviewed_text.id_for_label }}">{{ review_form.reviewed_text.label }}</label>
+                            {{ review_form.reviewed_text }}
+                            {% for error in review_form.reviewed_text.errors %}
+                                <p class="field-error" role="alert">{{ error }}</p>
+                            {% endfor %}
+                        </div>
+                        <button class="secondary-button" type="submit">Save reviewed text</button>
+                    </form>
+                </section>
+            {% endif %}
         {% else %}
             <p>Text extraction has not completed.</p>
         {% endif %}
 
+        <section class="report-explanation" aria-labelledby="report-explanation-title">
+            <h2 id="report-explanation-title">Report Explanation</h2>
+            {% if explanation_result.ocr_notice %}
+                <p class="report-ocr-warning" role="note">{{ explanation_result.ocr_notice }}</p>
+            {% endif %}
+            <p>{{ explanation_result.message }}</p>
+            {% if explanation_result.entries %}
+                {% for entry in explanation_result.entries %}
+                    <article class="report-explanation-entry">
+                        <h3>{{ entry.term.term }}</h3>
+                        <p><strong>Status:</strong> {{ entry.status }}</p>
+                        {% if entry.status == 'explained' or entry.status == 'missing_unit' %}
+                            {% if entry.value_text %}
+                                <p><strong>Reported value:</strong> {{ entry.value_text }}</p>
+                            {% endif %}
+                            {% if entry.unit_text %}
+                                <p><strong>Reported unit:</strong> {{ entry.unit_text }}</p>
+                            {% endif %}
+                        {% endif %}
+                        {% if entry.term.simple_explanation %}
+                            <p>{{ entry.term.simple_explanation }}</p>
+                            <p>{{ entry.term.beginner_meaning }}</p>
+                        {% endif %}
+                        {% if entry.uncertainty %}
+                            <p>{{ entry.uncertainty }}</p>
+                        {% endif %}
+                        {% for excerpt in entry.evidence_excerpts %}
+                            <blockquote>{{ excerpt }}</blockquote>
+                        {% endfor %}
+                        <p>
+                            <a href="{{ entry.term.source_url }}" rel="noopener noreferrer">
+                                Educational source: {{ entry.term.source_name }}
+                            </a>
+                        </p>
+                    </article>
+                {% endfor %}
+            {% endif %}
+            {% if explanation_result.page_provenance_note %}
+                <p>{{ explanation_result.page_provenance_note }}</p>
+            {% endif %}
+            <p>{{ explanation_result.disclaimer }}</p>
+        </section>
+
         <div class="report-actions">
-            <a class="secondary-button" href="{% url 'report_analyzer:download' report.pk %}">Download PDF</a>
+            <a class="secondary-button" href="{% url 'report_analyzer:download' report.pk %}">Download file</a>
             <a class="secondary-button" href="{% url 'report_analyzer:list' %}">All reports</a>
         </div>
         <form method="post" action="{% url 'report_analyzer:delete' report.pk %}" class="report-delete-form">

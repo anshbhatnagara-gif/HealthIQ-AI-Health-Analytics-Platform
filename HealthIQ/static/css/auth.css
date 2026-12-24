@@ -633,6 +633,71 @@ body {
     overflow-wrap: anywhere;
 }
 
+.report-results-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    margin: 12px 0 16px;
+}
+
+.report-results-table {
+    width: 100%;
+    min-width: 680px;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.report-results-table th,
+.report-results-table td {
+    border: 1px solid var(--healthiq-border);
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+}
+
+.report-results-table th {
+    background: #f4f7fb;
+    font-weight: 700;
+    color: var(--healthiq-ink);
+}
+
+.report-results-table input[type="text"] {
+    width: 100%;
+    min-width: 100px;
+    height: 36px;
+    padding: 4px 8px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 6px;
+    color: var(--healthiq-ink);
+    background: #fff;
+    font: inherit;
+}
+
+.report-results-table small {
+    display: block;
+    margin-top: 4px;
+    color: var(--healthiq-muted);
+    font-size: 12px;
+}
+
+.report-ocr-warning {
+    border: 1px solid #f5c27a;
+    border-radius: 10px;
+    background: #fff8eb;
+    color: #7c4a03;
+    padding: 12px 14px;
+    margin: 14px 0;
+}
+
+.report-review-section textarea {
+    width: 100%;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    color: var(--healthiq-ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+}
+
 .report-extracted-text {
     margin: 20px 0;
 }

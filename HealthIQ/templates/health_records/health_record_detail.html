@@ -34,6 +34,34 @@
             <div><dt>Last updated</dt><dd>{{ record.updated_at|date:"F j, Y · g:i A" }}</dd></div>
         </dl>
 
+        <section class="settings-section health-value-explanation" aria-labelledby="health-value-explanation-title">
+            <h2 id="health-value-explanation-title">Health Value Explanation</h2>
+            {% if explanation_result.success and explanation_result.explanation %}
+                <p>{{ explanation_result.explanation.summary }}</p>
+                <div class="health-value-measurements">
+                    {% for measurement in explanation_result.explanation.measurements %}
+                        <section class="health-value-measurement">
+                            <h3>{{ measurement.term.term }}</h3>
+                            <p><strong>Recorded value:</strong> {{ measurement.recorded_value }} {{ measurement.unit }}</p>
+                            <p>{{ measurement.term.beginner_meaning }}</p>
+                        </section>
+                    {% endfor %}
+                </div>
+                {% for note in explanation_result.explanation.context_notes %}
+                    <p>{{ note }}</p>
+                {% endfor %}
+            {% else %}
+                <p role="status">
+                    {% if explanation_result.message %}
+                        {{ explanation_result.message }}
+                    {% else %}
+                        An explanation is not available for this measurement.
+                    {% endif %}
+                </p>
+            {% endif %}
+            <p class="field-help">{{ explanation_result.disclaimer }}</p>
+        </section>
+
         <div class="settings-section">
             <h2>Notes</h2>
             <p class="record-notes">{% if record.notes %}{{ record.notes|linebreaksbr }}{% else %}No notes were added.{% endif %}</p>

@@ -8,10 +8,10 @@
         <header class="auth-heading">
             <p class="eyebrow">Private health reports</p>
             <h1>My reports</h1>
-            <p>Only reports uploaded to your account appear here.</p>
+            <p>Only reports uploaded to your account appear here. Supported formats: PDF, JPG/JPEG, PNG, WEBP, DOCX, XLSX.</p>
         </header>
 
-        <p><a class="primary-button report-button-link" href="{% url 'report_analyzer:upload' %}">Upload a PDF</a></p>
+        <p><a class="primary-button report-button-link" href="{% url 'report_analyzer:upload' %}">Upload a report</a></p>
 
         {% if reports %}
             <ul class="report-list">
@@ -19,7 +19,13 @@
                     <li>
                         <div>
                             <a href="{% url 'report_analyzer:detail' report.pk %}">{{ report.original_filename }}</a>
-                            <small>{{ report.uploaded_at|date:"N j, Y, P" }} · {{ report.get_status_display }}</small>
+                            <small>
+                                {{ report.uploaded_at|date:"N j, Y, P" }} ·
+                                {{ report.get_source_format_display }} ·
+                                {% if report.extraction_method %}{{ report.get_extraction_method_display }} · {% endif %}
+                                OCR: {{ report.ocr_status_label }} ·
+                                {{ report.get_status_display }}
+                            </small>
                         </div>
                         <a class="secondary-button" href="{% url 'report_analyzer:detail' report.pk %}">View</a>
                     </li>
@@ -28,7 +34,7 @@
         {% else %}
             <div class="report-empty" role="status">
                 <h2>No reports yet</h2>
-                <p>Upload a PDF to keep it privately associated with your account.</p>
+                <p>Upload a PDF, image (JPG/JPEG, PNG, WEBP), DOCX, or XLSX report to keep it privately associated with your account.</p>
             </div>
         {% endif %}
 
