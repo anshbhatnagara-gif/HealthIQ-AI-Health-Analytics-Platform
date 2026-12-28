@@ -1,4 +1,6 @@
-:root {
+:root,
+:root[data-theme="light"] {
+    color-scheme: light;
     --healthiq-blue: #246bfd;
     --healthiq-blue-dark: #1557c7;
     --healthiq-teal: #20a89a;
@@ -7,19 +9,76 @@
     --healthiq-border: #dfe7f1;
     --healthiq-error: #b42318;
     --healthiq-error-bg: #fff1f0;
+    --healthiq-page-bg:
+        radial-gradient(circle at top right, rgba(32, 168, 154, 0.12), transparent 28rem),
+        linear-gradient(135deg, #f7fbff 0%, #eef5fb 100%);
+    --healthiq-surface: #ffffff;
+    --healthiq-surface-alt: #f8fbff;
+    --healthiq-surface-subtle: #fbfdff;
+    --healthiq-input-bg: #ffffff;
+    --healthiq-card-gradient: linear-gradient(135deg, #ffffff, #f7fbff);
+    --healthiq-shadow: 0 18px 50px rgba(38, 73, 112, 0.08);
+    --healthiq-shadow-sm: 0 8px 24px rgba(38, 73, 112, 0.06);
+    --healthiq-badge-inc-bg: #eef4ff;
+    --healthiq-badge-inc-fg: #1d4ed8;
+    --healthiq-badge-dec-bg: #f0fdfa;
+    --healthiq-badge-dec-fg: #0f766e;
+    --healthiq-badge-stable-bg: #f3f4f6;
+    --healthiq-badge-stable-fg: #374151;
+    --healthiq-badge-insuff-bg: #fff8eb;
+    --healthiq-badge-insuff-fg: #92400e;
+    --healthiq-warning-bg: #fff8eb;
+    --healthiq-warning-border: #f5c27a;
+    --healthiq-warning-fg: #7c4a03;
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --healthiq-blue: #60a5fa;
+    --healthiq-blue-dark: #93c5fd;
+    --healthiq-teal: #2dd4bf;
+    --healthiq-ink: #e2e8f0;
+    --healthiq-muted: #94a3b8;
+    --healthiq-border: #334155;
+    --healthiq-error: #fca5a5;
+    --healthiq-error-bg: rgba(180, 35, 24, 0.2);
+    --healthiq-page-bg:
+        radial-gradient(circle at top right, rgba(45, 212, 191, 0.1), transparent 28rem),
+        linear-gradient(135deg, #0b1120 0%, #0f172a 100%);
+    --healthiq-surface: #162032;
+    --healthiq-surface-alt: #0f172a;
+    --healthiq-surface-subtle: #1e293b;
+    --healthiq-input-bg: #0f172a;
+    --healthiq-card-gradient: linear-gradient(135deg, #162032, #1e293b);
+    --healthiq-shadow: 0 18px 50px rgba(2, 6, 23, 0.55);
+    --healthiq-shadow-sm: 0 8px 24px rgba(2, 6, 23, 0.4);
+    --healthiq-badge-inc-bg: rgba(59, 130, 246, 0.2);
+    --healthiq-badge-inc-fg: #93c5fd;
+    --healthiq-badge-dec-bg: rgba(45, 212, 191, 0.18);
+    --healthiq-badge-dec-fg: #5eead4;
+    --healthiq-badge-stable-bg: rgba(148, 163, 184, 0.2);
+    --healthiq-badge-stable-fg: #cbd5e1;
+    --healthiq-badge-insuff-bg: rgba(245, 158, 11, 0.2);
+    --healthiq-badge-insuff-fg: #fcd34d;
+    --healthiq-warning-bg: rgba(245, 158, 11, 0.14);
+    --healthiq-warning-border: rgba(245, 158, 11, 0.45);
+    --healthiq-warning-fg: #fde68a;
 }
 
 * {
     box-sizing: border-box;
 }
 
+html {
+    background-color: var(--healthiq-surface-alt);
+}
+
 body {
     margin: 0;
     min-height: 100vh;
     color: var(--healthiq-ink);
-    background:
-        radial-gradient(circle at top right, rgba(32, 168, 154, 0.12), transparent 28rem),
-        linear-gradient(135deg, #f7fbff 0%, #eef5fb 100%);
+    background-color: var(--healthiq-surface-alt);
+    background-image: var(--healthiq-page-bg);
     font-family: Inter, "Segoe UI", Arial, sans-serif;
 }
 
@@ -232,40 +291,59 @@ body {
 
 .dashboard-shell {
     min-height: calc(100vh - 72px);
+    width: calc(100% - 32px);
+    max-width: 1600px;
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
-    max-width: 1180px;
-    margin: 0 auto 24px;
+    grid-template-columns: 240px minmax(0, 1fr);
+    margin: 0 auto 28px;
     border: 1px solid var(--healthiq-border);
-    border-radius: 24px;
+    border-radius: 22px;
     overflow: hidden;
-    background: white;
+    background: var(--healthiq-surface);
+    box-shadow: var(--healthiq-shadow);
 }
 
 .dashboard-sidebar {
     display: flex;
     flex-direction: column;
-    padding: 24px;
-    background: #f8fbff;
+    padding: 24px 20px;
+    background: var(--healthiq-surface-alt);
     border-right: 1px solid var(--healthiq-border);
 }
 
 .brand-dashboard {
-    margin-bottom: 32px;
+    margin-bottom: 28px;
 }
 
 .dashboard-sidebar nav {
     flex: 1;
+    display: grid;
+    align-content: start;
+    gap: 6px;
 }
 
 .dashboard-sidebar nav a {
     display: block;
     border-radius: 10px;
-    padding: 12px;
-    color: var(--healthiq-blue-dark);
-    background: rgba(36, 107, 253, 0.08);
+    padding: 11px 13px;
+    color: var(--healthiq-muted);
+    background: transparent;
     text-decoration: none;
-    font-weight: 700;
+    font-size: 14px;
+    font-weight: 650;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.dashboard-sidebar nav a:hover,
+.dashboard-sidebar nav a:focus-visible {
+    color: var(--healthiq-blue-dark);
+    background: rgba(36, 107, 253, 0.07);
+}
+
+.dashboard-sidebar nav a.nav-active {
+    color: var(--healthiq-blue-dark);
+    background: rgba(36, 107, 253, 0.11);
+    font-weight: 750;
 }
 
 .logout-button {
@@ -273,44 +351,94 @@ body {
     min-height: 42px;
     border: 1px solid var(--healthiq-border);
     border-radius: 10px;
-    background: white;
+    background: var(--healthiq-surface);
     color: var(--healthiq-ink);
     cursor: pointer;
     font-weight: 700;
+    margin-top: 16px;
 }
 
 .dashboard-content {
-    padding: 34px;
+    min-width: 0;
+    padding: 32px 36px 40px;
 }
 
 .dashboard-header {
-    margin-bottom: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+}
+
+.theme-toggle-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 999px;
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.theme-toggle-button:hover,
+.theme-toggle-button:focus-visible {
+    border-color: var(--healthiq-blue);
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(36, 107, 253, 0.16);
+}
+
+.theme-icon-moon {
+    display: none;
+}
+
+:root[data-theme="dark"] .theme-icon-sun {
+    display: none;
+}
+
+:root[data-theme="dark"] .theme-icon-moon {
+    display: inline-block;
 }
 
 .dashboard-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
+    gap: 18px;
 }
 
 .metric-card {
-    min-height: 160px;
+    min-width: 0;
+    min-height: 148px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
     border: 1px solid var(--healthiq-border);
     border-radius: 16px;
-    padding: 20px;
-    background: linear-gradient(135deg, white, #f7fbff);
+    padding: 20px 22px;
+    background: var(--healthiq-card-gradient);
 }
 
 .metric-card p,
 .metric-card span {
+    margin: 0;
     color: var(--healthiq-muted);
+    font-size: 13px;
 }
 
 .metric-card strong {
     display: block;
-    margin: 18px 0;
+    margin: 14px 0;
     color: var(--healthiq-blue-dark);
-    font-size: 24px;
+    font-size: 28px;
+    line-height: 1.15;
 }
 
 .analytics-filter {
@@ -441,6 +569,104 @@ body {
     overflow-wrap: anywhere;
 }
 
+.trends-section {
+    display: grid;
+    gap: 16px;
+    margin: 0 0 22px;
+}
+
+.trend-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    align-items: stretch;
+}
+
+.trend-card {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 16px;
+    padding: 18px;
+    background: var(--healthiq-surface);
+    box-shadow: var(--healthiq-shadow-sm);
+}
+
+.trend-card-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.trend-card-header h3 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.trend-card-header small {
+    color: var(--healthiq-muted);
+    font-size: 12px;
+}
+
+.trend-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.trend-badge-increasing {
+    background: var(--healthiq-badge-inc-bg);
+    color: var(--healthiq-badge-inc-fg);
+}
+
+.trend-badge-decreasing {
+    background: var(--healthiq-badge-dec-bg);
+    color: var(--healthiq-badge-dec-fg);
+}
+
+.trend-badge-stable {
+    background: var(--healthiq-badge-stable-bg);
+    color: var(--healthiq-badge-stable-fg);
+}
+
+.trend-badge-insufficient_data {
+    background: var(--healthiq-badge-insuff-bg);
+    color: var(--healthiq-badge-insuff-fg);
+}
+
+.trend-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+    margin: 0;
+}
+
+.trend-stat-grid dt {
+    color: var(--healthiq-muted);
+    font-size: 12px;
+}
+
+.trend-stat-grid dd {
+    margin: 2px 0 0;
+    font-size: 13px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.trend-variability,
+.trend-note {
+    margin: 10px 0 0;
+    color: var(--healthiq-muted);
+    font-size: 12px;
+}
+
 .analytics-filter-actions {
     grid-column: 1 / -1;
     display: flex;
@@ -464,8 +690,8 @@ body {
 .analytics-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    gap: 18px;
+    align-items: stretch;
+    gap: 20px;
 }
 
 .analytics-card {
@@ -1130,6 +1356,100 @@ body {
     display: none !important;
 }
 
+:root[data-theme="dark"] .auth-card,
+:root[data-theme="dark"] .analytics-filter,
+:root[data-theme="dark"] .insights-header,
+:root[data-theme="dark"] .insight-card,
+:root[data-theme="dark"] .analytics-card,
+:root[data-theme="dark"] .settings-sidebar,
+:root[data-theme="dark"] .settings-card,
+:root[data-theme="dark"] .record-card,
+:root[data-theme="dark"] .message {
+    background: var(--healthiq-surface);
+    color: var(--healthiq-ink);
+    box-shadow: var(--healthiq-shadow-sm);
+}
+
+:root[data-theme="dark"] .insight-period-list li,
+:root[data-theme="dark"] .insight-detail-list li,
+:root[data-theme="dark"] .trend-summary,
+:root[data-theme="dark"] .analytics-summary,
+:root[data-theme="dark"] .analytics-empty,
+:root[data-theme="dark"] .report-list li,
+:root[data-theme="dark"] .report-empty,
+:root[data-theme="dark"] .records-empty,
+:root[data-theme="dark"] .report-extracted-text pre,
+:root[data-theme="dark"] .report-results-table th {
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-ink);
+}
+
+:root[data-theme="dark"] .form-group input,
+:root[data-theme="dark"] .analytics-filter-form input[type="date"],
+:root[data-theme="dark"] .analytics-filter-form select,
+:root[data-theme="dark"] .health-form-grid select,
+:root[data-theme="dark"] .health-form-grid textarea,
+:root[data-theme="dark"] .health-form-grid input[type="date"],
+:root[data-theme="dark"] .health-form-grid input[type="number"],
+:root[data-theme="dark"] .report-results-table input[type="text"],
+:root[data-theme="dark"] .report-review-section textarea {
+    background: var(--healthiq-input-bg);
+    color: var(--healthiq-ink);
+    border-color: var(--healthiq-border);
+}
+
+:root[data-theme="dark"] .secondary-button,
+:root[data-theme="dark"] .danger-button {
+    background: var(--healthiq-surface-subtle);
+    border-color: var(--healthiq-border);
+}
+
+:root[data-theme="dark"] .report-ocr-warning {
+    background: var(--healthiq-warning-bg);
+    border-color: var(--healthiq-warning-border);
+    color: var(--healthiq-warning-fg);
+}
+
+:root[data-theme="dark"] .record-type-badge {
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.22);
+}
+
+:root[data-theme="dark"] .record-type-heart_rate {
+    color: #5eead4;
+    background: rgba(45, 212, 191, 0.2);
+}
+
+:root[data-theme="dark"] .record-type-blood_glucose {
+    color: #fcd34d;
+    background: rgba(245, 158, 11, 0.2);
+}
+
+:root[data-theme="dark"] .record-type-body_temperature {
+    color: #fda4af;
+    background: rgba(244, 63, 94, 0.22);
+}
+
+@media (max-width: 1100px) {
+    .dashboard-shell {
+        width: calc(100% - 24px);
+        grid-template-columns: 210px minmax(0, 1fr);
+    }
+
+    .dashboard-content {
+        padding: 26px 24px 32px;
+    }
+
+    .analytics-filter {
+        grid-template-columns: 1fr;
+        gap: 16px;
+    }
+
+    .analytics-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
 @media (max-width: 760px) {
     .site-header {
         height: 64px;
@@ -1147,12 +1467,14 @@ body {
     }
 
     .dashboard-shell {
+        width: 100%;
         min-height: calc(100vh - 64px);
         grid-template-columns: 1fr;
         margin: 0;
         border-radius: 0;
         border-left: 0;
         border-right: 0;
+        box-shadow: none;
     }
 
     .dashboard-sidebar {
@@ -1165,10 +1487,11 @@ body {
     }
 
     .dashboard-sidebar nav {
-        margin-bottom: 16px;
+        margin-bottom: 12px;
     }
 
-    .dashboard-grid {
+    .dashboard-grid,
+    .trend-cards-grid {
         grid-template-columns: 1fr;
     }
 

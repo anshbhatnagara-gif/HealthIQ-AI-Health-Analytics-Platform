@@ -13,6 +13,7 @@ from analytics_engine.services import (
     build_body_temperature_chart,
     build_heart_rate_chart,
     get_user_health_insights,
+    get_user_health_trends,
 )
 from report_analyzer.models import HealthReport
 
@@ -77,8 +78,55 @@ def dashboard(request):
             start_date=date_range.get('start_date'),
             end_date=date_range.get('end_date'),
         )
+        health_trends = get_user_health_trends(
+            request.user,
+            start_date=date_range.get('start_date'),
+            end_date=date_range.get('end_date'),
+        )
+        trend_cards = []
+        direction_labels = {
+            'increasing': 'Increasing',
+            'decreasing': 'Decreasing',
+            'stable': 'Stable',
+            'insufficient_data': 'Insufficient data',
+        }
+        for metric in health_trends['metrics']:
+            if metric['record_type'] == 'blood_pressure':
+                for comp_key, comp_title in (
+                    ('systolic', 'Blood Pressure — Systolic'),
+                    ('diastolic', 'Blood Pressure — Diastolic'),
+                ):
+                    comp = metric['components'][comp_key]
+                    trend_cards.append(
+                        {
+                            'title': comp_title,
+                            'record_type': metric['record_type'],
+                            'component': comp_key,
+                            'unit': metric['unit'],
+                            'direction': comp['direction'],
+                            'direction_label': direction_labels[comp['direction']],
+                            'measurement_count': comp['measurement_count'],
+                            'data': comp,
+                        }
+                    )
+            else:
+                comp = metric['components']['value']
+                trend_cards.append(
+                    {
+                        'title': metric['label'],
+                        'record_type': metric['record_type'],
+                        'component': 'value',
+                        'unit': metric['unit'],
+                        'direction': comp['direction'],
+                        'direction_label': direction_labels[comp['direction']],
+                        'measurement_count': comp['measurement_count'],
+                        'data': comp,
+                    }
+                )
     else:
         health_insights = None
+        health_trends = None
+        trend_cards = []
 
     return render(
         request,
@@ -90,6 +138,8 @@ def dashboard(request):
             'analytics_available': filters_valid,
             'chart_sections': chart_sections,
             'health_insights': health_insights,
+            'health_trends': health_trends,
+            'trend_cards': trend_cards,
             'total_records': total_records,
             'report_count': HealthReport.objects.filter(user=request.user).count(),
         },

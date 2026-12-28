@@ -30,6 +30,22 @@
                 <p class="eyebrow">Dashboard</p>
                 <h1>Welcome{% if display_name %}, {{ display_name }}{% endif %}</h1>
             </div>
+            <button
+                type="button"
+                class="theme-toggle-button"
+                data-theme-toggle
+                aria-pressed="false"
+                aria-label="Switch to dark mode"
+            >
+                <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                </svg>
+                <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+                <span data-theme-label>Light</span>
+            </button>
         </header>
 
         <div class="dashboard-grid">
@@ -83,6 +99,77 @@
         </p>
 
         {% if analytics_available %}
+            <section class="trends-section" aria-labelledby="trends-section-title">
+                <header class="insights-header">
+                    <div>
+                        <p class="eyebrow">Health trends engine</p>
+                        <h2 id="trends-section-title">Descriptive measurement trends</h2>
+                        <p>{{ health_trends.disclaimer }}</p>
+                    </div>
+                </header>
+
+                <div class="trend-cards-grid">
+                    {% for card in trend_cards %}
+                        <article class="trend-card" aria-label="{{ card.title }} trend in {{ card.unit }}">
+                            <header class="trend-card-header">
+                                <div>
+                                    <h3>{{ card.title }}</h3>
+                                    <small>{{ card.unit }} · {{ card.measurement_count }} measurement{% if card.measurement_count != 1 %}s{% endif %}</small>
+                                </div>
+                                <span class="trend-badge trend-badge-{{ card.direction }}">
+                                    {{ card.direction_label }}
+                                </span>
+                            </header>
+
+                            {% if card.measurement_count == 0 %}
+                                <p class="insight-empty">
+                                    Insufficient data: add at least {{ health_trends.thresholds.minimum_points }} measurements in this range to calculate a trend direction.
+                                </p>
+                            {% else %}
+                                <dl class="trend-stat-grid">
+                                    <div>
+                                        <dt>First</dt>
+                                        <dd>{{ card.data.first_value|floatformat:2 }} {{ card.unit }}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Latest</dt>
+                                        <dd>{{ card.data.latest_value|floatformat:2 }} {{ card.unit }}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Absolute change</dt>
+                                        <dd>{% if card.data.absolute_change != None %}{{ card.data.absolute_change|floatformat:2 }} {{ card.unit }}{% else %}—{% endif %}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Percent change</dt>
+                                        <dd>{% if card.data.percentage_change != None %}{{ card.data.percentage_change|floatformat:2 }}%{% else %}Unavailable{% endif %}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Slope / day</dt>
+                                        <dd>{% if card.data.slope_per_day != None %}{{ card.data.slope_per_day|floatformat:3 }} {{ card.unit }}/day{% else %}—{% endif %}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Latest rolling avg</dt>
+                                        <dd>{% if card.data.latest_rolling_average != None %}{{ card.data.latest_rolling_average|floatformat:2 }} {{ card.unit }}{% else %}—{% endif %}</dd>
+                                    </div>
+                                </dl>
+                                <p class="trend-variability">
+                                    Variability:
+                                    {% if card.data.standard_deviation != None %}
+                                        SD {{ card.data.standard_deviation|floatformat:2 }} {{ card.unit }},
+                                    {% endif %}
+                                    range {% if card.data.variability.range != None %}{{ card.data.variability.range|floatformat:2 }} {{ card.unit }}{% else %}—{% endif %}{% if card.data.variability.iqr != None %}, IQR {{ card.data.variability.iqr|floatformat:2 }} {{ card.unit }}{% endif %}.
+                                </p>
+                                {% if card.direction == 'insufficient_data' %}
+                                    <p class="trend-note">
+                                        Insufficient data for trend direction (minimum {{ health_trends.thresholds.minimum_points }} measurements required).
+                                    </p>
+                                {% endif %}
+                            {% endif %}
+                        </article>
+                    {% endfor %}
+                </div>
+            </section>
+
             <section class="insights-section" aria-labelledby="insights-title">
                 <header class="insights-header">
                     <div>

@@ -16,6 +16,7 @@ from .metrics import (
     get_body_temperature_analytics,
     get_heart_rate_analytics,
 )
+from .trends import DEFAULT_MINIMUM_TREND_POINTS, DEFAULT_ROLLING_WINDOW
 
 
 class SerializedFigure(TypedDict):
@@ -176,6 +177,28 @@ def _metric_trend_points(
     return sorted(points, key=lambda point: point['recorded_at'])
 
 
+def _rolling_average_series(
+    points: list[dict[str, datetime | float]],
+    value_field: str,
+    window: int = DEFAULT_ROLLING_WINDOW,
+) -> tuple[list[datetime], list[float]]:
+    xs: list[datetime] = []
+    ys: list[float] = []
+    values: list[float] = []
+    for point in points:
+        raw = point.get(value_field)
+        val = _finite_value(raw)
+        if val is None:
+            continue
+        values.append(val)
+        window_slice = values[-window:]
+        avg = sum(window_slice) / len(window_slice)
+        if math.isfinite(avg):
+            xs.append(point['recorded_at'])
+            ys.append(round(avg, 4))
+    return xs, ys
+
+
 def _build_value_chart(
     analytics: MetricAnalytics,
     record_type: str,
@@ -185,7 +208,8 @@ def _build_value_chart(
     series_name: str,
 ) -> ChartPayload:
     points = _metric_trend_points(analytics, unit, ('value',))
-    figure = _new_figure(title, y_axis_title, show_legend=False)
+    has_overlay = len(points) >= DEFAULT_MINIMUM_TREND_POINTS
+    figure = _new_figure(title, y_axis_title, show_legend=has_overlay)
     figure.add_trace(
         go.Scatter(
             name=series_name,
@@ -200,6 +224,22 @@ def _build_value_chart(
             ),
         )
     )
+    if has_overlay:
+        roll_x, roll_y = _rolling_average_series(points, 'value')
+        if len(roll_x) >= DEFAULT_MINIMUM_TREND_POINTS:
+            figure.add_trace(
+                go.Scatter(
+                    name=f'{series_name} ({DEFAULT_ROLLING_WINDOW}-point avg)',
+                    x=roll_x,
+                    y=roll_y,
+                    mode='lines',
+                    line={'color': '#D97706', 'width': 2, 'dash': 'dash'},
+                    hovertemplate=(
+                        '%{x|%b %d, %Y %H:%M}<br>'
+                        f'{DEFAULT_ROLLING_WINDOW}-pt avg: %{{y:.2f}} {unit}<extra></extra>'
+                    ),
+                )
+            )
     return _analytics_payload(
         analytics,
         record_type,
@@ -222,14 +262,15 @@ def build_blood_pressure_chart(
     )
     unit = HealthRecord.Unit.MMHG
     points = _metric_trend_points(analytics, unit, ('systolic', 'diastolic'))
+    has_overlay = len(points) >= DEFAULT_MINIMUM_TREND_POINTS
     figure = _new_figure(
         'Blood Pressure Trend',
         'Blood pressure (mmHg)',
         show_legend=True,
     )
-    for field, name, color in (
-        ('systolic', 'Systolic', '#2878A8'),
-        ('diastolic', 'Diastolic', '#38A389'),
+    for field, name, color, overlay_color in (
+        ('systolic', 'Systolic', '#2878A8', '#D97706'),
+        ('diastolic', 'Diastolic', '#38A389', '#7C3AED'),
     ):
         figure.add_trace(
             go.Scatter(
@@ -245,6 +286,22 @@ def build_blood_pressure_chart(
                 ),
             )
         )
+        if has_overlay:
+            roll_x, roll_y = _rolling_average_series(points, field)
+            if len(roll_x) >= DEFAULT_MINIMUM_TREND_POINTS:
+                figure.add_trace(
+                    go.Scatter(
+                        name=f'{name} ({DEFAULT_ROLLING_WINDOW}-point avg)',
+                        x=roll_x,
+                        y=roll_y,
+                        mode='lines',
+                        line={'color': overlay_color, 'width': 2, 'dash': 'dash'},
+                        hovertemplate=(
+                            '%{x|%b %d, %Y %H:%M}<br>'
+                            f'{name} {DEFAULT_ROLLING_WINDOW}-pt avg: %{{y:.1f}} mmHg<extra></extra>'
+                        ),
+                    )
+                )
     return _analytics_payload(
         analytics,
         HealthRecord.RecordType.BLOOD_PRESSURE,
@@ -316,10 +373,11 @@ def build_body_temperature_chart(
         points = _metric_trend_points(analytics, unit, ('value',))
         if not points:
             continue
+        has_overlay = len(points) >= DEFAULT_MINIMUM_TREND_POINTS
         figure = _new_figure(
             f'Body Temperature Trend ({unit})',
             f'Temperature ({unit})',
-            show_legend=False,
+            show_legend=has_overlay,
         )
         figure.add_trace(
             go.Scatter(
@@ -335,6 +393,22 @@ def build_body_temperature_chart(
                 ),
             )
         )
+        if has_overlay:
+            roll_x, roll_y = _rolling_average_series(points, 'value')
+            if len(roll_x) >= DEFAULT_MINIMUM_TREND_POINTS:
+                figure.add_trace(
+                    go.Scatter(
+                        name=f'Temperature ({unit}) ({DEFAULT_ROLLING_WINDOW}-point avg)',
+                        x=roll_x,
+                        y=roll_y,
+                        mode='lines',
+                        line={'color': '#D97706', 'width': 2, 'dash': 'dash'},
+                        hovertemplate=(
+                            '%{x|%b %d, %Y %H:%M}<br>'
+                            f'{DEFAULT_ROLLING_WINDOW}-pt avg: %{{y:.2f}} {unit}<extra></extra>'
+                        ),
+                    )
+                )
         figures.append(_serialize_figure(figure, unit))
         measurement_count += len(points)
 

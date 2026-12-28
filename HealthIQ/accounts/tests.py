@@ -807,3 +807,151 @@ class AnalyticsDashboardTests(TestCase):
             sum(point['measurement_count'] for point in heart_rate_insights['points']),
             1,
         )
+
+    def test_dashboard_renders_trend_cards_directions_overlays_and_disclaimer(self):
+        # Increasing heart rate (3 points -> overlay added)
+        for day_offset, val in ((3, 60), (2, 70), (1, 80)):
+            self.create_record(
+                HealthRecord.RecordType.HEART_RATE,
+                recorded_at=timezone.now() - timedelta(days=day_offset),
+                value=Decimal(str(val)),
+            )
+        # Decreasing glucose (3 points)
+        for day_offset, val in ((3, 140), (2, 120), (1, 100)):
+            self.create_record(
+                HealthRecord.RecordType.BLOOD_GLUCOSE,
+                recorded_at=timezone.now() - timedelta(days=day_offset),
+                value=Decimal(str(val)),
+                unit=HealthRecord.Unit.MG_DL,
+            )
+        # Stable temperature °C (3 points) + single °F point (separate card, insufficient_data)
+        for day_offset, val in ((3, '36.50'), (2, '36.51'), (1, '36.49')):
+            self.create_record(
+                HealthRecord.RecordType.BODY_TEMPERATURE,
+                recorded_at=timezone.now() - timedelta(days=day_offset),
+                value=Decimal(val),
+                unit=HealthRecord.Unit.CELSIUS,
+            )
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            recorded_at=timezone.now() - timedelta(days=1),
+            value=Decimal('98.6'),
+            unit=HealthRecord.Unit.FAHRENHEIT,
+        )
+        # Blood pressure systolic increasing, diastolic decreasing
+        for day_offset, sys_val, dia_val in ((3, 120, 90), (2, 130, 85), (1, 140, 80)):
+            self.create_record(
+                HealthRecord.RecordType.BLOOD_PRESSURE,
+                recorded_at=timezone.now() - timedelta(days=day_offset),
+                systolic=sys_val,
+                diastolic=dia_val,
+                unit=HealthRecord.Unit.MMHG,
+            )
+
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Descriptive measurement trends')
+        self.assertContains(response, 'not medical advice, a diagnosis')
+        self.assertContains(response, 'Blood Pressure — Systolic')
+        self.assertContains(response, 'Blood Pressure — Diastolic')
+
+        cards = {
+            (c['title'], c['unit']): c
+            for c in response.context['trend_cards']
+        }
+        self.assertEqual(cards[('Heart Rate', 'BPM')]['direction'], 'increasing')
+        self.assertEqual(cards[('Blood Glucose', 'mg/dL')]['direction'], 'decreasing')
+        self.assertEqual(cards[('Body Temperature', '°C')]['direction'], 'stable')
+        self.assertEqual(cards[('Body Temperature', '°F')]['direction'], 'insufficient_data')
+        self.assertEqual(cards[('Blood Pressure — Systolic', 'mmHg')]['direction'], 'increasing')
+        self.assertEqual(cards[('Blood Pressure — Diastolic', 'mmHg')]['direction'], 'decreasing')
+
+        hr_section = next(
+            s for s in response.context['chart_sections'] if s['slug'] == 'heart-rate'
+        )
+        self.assertEqual(len(hr_section['plots'][0]['payload']['data']), 2)
+        self.assertIn('3-point avg', hr_section['plots'][0]['payload']['data'][1]['name'])
+
+    def test_dashboard_trend_cards_respect_date_filters_and_user_isolation(self):
+        in_range = timezone.now() - timedelta(days=5)
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=in_range,
+            value=Decimal('65'),
+            notes='Secret trend owner note',
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            user=self.other_user,
+            recorded_at=in_range,
+            value=Decimal('195'),
+            notes='Secret other user note',
+        )
+        target_day = timezone.localdate() - timedelta(days=5)
+        response = self.client.get(
+            self.url,
+            {'start_date': target_day.isoformat(), 'end_date': target_day.isoformat()},
+        )
+        self.assertEqual(response.status_code, 200)
+        hr_card = next(
+            c for c in response.context['trend_cards']
+            if c['record_type'] == HealthRecord.RecordType.HEART_RATE
+        )
+        self.assertEqual(hr_card['measurement_count'], 1)
+        self.assertEqual(hr_card['direction'], 'insufficient_data')
+        self.assertEqual(hr_card['data']['first_value'], 65.0)
+        self.assertNotContains(response, 'Secret trend owner note')
+        self.assertNotContains(response, 'Secret other user note')
+        self.assertNotContains(response, '195.00')
+
+        invalid_resp = self.client.get(self.url, {'start_date': 'bad-date'})
+        self.assertFalse(invalid_resp.context['analytics_available'])
+        self.assertIsNone(invalid_resp.context['health_trends'])
+        self.assertEqual(invalid_resp.context['trend_cards'], [])
+
+    def test_dashboard_renders_accessible_theme_toggle_and_bootstrap_script(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-theme-toggle')
+        self.assertContains(response, 'theme-icon-sun')
+        self.assertContains(response, 'theme-icon-moon')
+        self.assertContains(response, 'aria-label="Switch to dark mode"')
+        self.assertContains(response, 'aria-pressed="false"')
+        self.assertContains(response, "window.localStorage.getItem('healthiq-theme')")
+        self.assertContains(response, "document.documentElement.setAttribute('data-theme', theme)")
+        self.assertContains(response, 'static/js/auth.js')
+        self.assertContains(response, 'static/js/analytics_dashboard.js')
+
+    def test_dashboard_zero_record_trend_cards_show_insufficient_data_copy(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            'Insufficient data: add at least 3 measurements in this range to calculate a trend direction.',
+        )
+        self.assertTrue(
+            all(card['direction'] == 'insufficient_data' for card in response.context['trend_cards'])
+        )
+
+    def test_dashboard_renders_unavailable_percentage_change_for_zero_baseline(self):
+        for day_offset, val in ((3, '0.00'), (2, '1.00'), (1, '2.00')):
+            self.create_record(
+                HealthRecord.RecordType.BODY_TEMPERATURE,
+                recorded_at=timezone.now() - timedelta(days=day_offset),
+                value=Decimal(val),
+                unit=HealthRecord.Unit.CELSIUS,
+            )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        temp_c = next(
+            card for card in response.context['trend_cards']
+            if card['record_type'] == HealthRecord.RecordType.BODY_TEMPERATURE
+            and card['unit'] == HealthRecord.Unit.CELSIUS
+        )
+        self.assertIsNone(temp_c['data']['percentage_change'])
+        self.assertContains(response, '<dt>Percent change</dt>', html=True)
+        self.assertContains(response, '<dd>Unavailable</dd>', html=True)
