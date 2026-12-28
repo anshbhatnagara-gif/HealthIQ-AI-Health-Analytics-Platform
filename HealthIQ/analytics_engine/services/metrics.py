@@ -11,6 +11,7 @@ from .descriptive import build_descriptive_summary
 from .records import (
     get_user_records_dataframe,
     prepare_time_series_dataframe,
+    resolve_records_dataframe,
 )
 
 
@@ -129,13 +130,16 @@ def _get_metric_analytics(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> MetricAnalytics:
     """Build unit-aware descriptive statistics and trends for a user's records."""
-    dataframe = get_user_records_dataframe(
+    dataframe = resolve_records_dataframe(
         user,
         start_date=start_date,
         end_date=end_date,
         record_type=record_type,
+        dataframe=dataframe,
+        fetcher=get_user_records_dataframe,
     )
 
     unit_results: list[UnitMetricAnalytics] = []
@@ -171,6 +175,7 @@ def get_blood_pressure_analytics(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> MetricAnalytics:
     """Return separate systolic and diastolic summaries and trends in mmHg."""
     return _get_metric_analytics(
@@ -178,6 +183,7 @@ def get_blood_pressure_analytics(
         HealthRecord.RecordType.BLOOD_PRESSURE,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )
 
 
@@ -186,6 +192,7 @@ def get_heart_rate_analytics(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> MetricAnalytics:
     """Return descriptive heart-rate statistics and a chronological BPM trend."""
     return _get_metric_analytics(
@@ -193,6 +200,7 @@ def get_heart_rate_analytics(
         HealthRecord.RecordType.HEART_RATE,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )
 
 
@@ -201,6 +209,7 @@ def get_blood_glucose_analytics(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> MetricAnalytics:
     """Return descriptive glucose statistics and a chronological mg/dL trend."""
     return _get_metric_analytics(
@@ -208,6 +217,7 @@ def get_blood_glucose_analytics(
         HealthRecord.RecordType.BLOOD_GLUCOSE,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )
 
 
@@ -216,6 +226,7 @@ def get_body_temperature_analytics(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> MetricAnalytics:
     """Return separate descriptive summaries and trends for °C and °F records."""
     return _get_metric_analytics(
@@ -223,4 +234,5 @@ def get_body_temperature_analytics(
         HealthRecord.RecordType.BODY_TEMPERATURE,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )

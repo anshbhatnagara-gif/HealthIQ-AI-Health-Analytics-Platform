@@ -10,94 +10,83 @@
             : 'light'
     );
 
-    const getThemeRelayout = (theme) => {
-        if (theme === 'dark') {
-            return {
-                paper_bgcolor: 'rgba(0,0,0,0)',
-                plot_bgcolor: '#162032',
-                'font.color': '#e2e8f0',
-                'xaxis.gridcolor': '#334155',
-                'xaxis.linecolor': '#475569',
-                'xaxis.zerolinecolor': '#475569',
-                'xaxis.tickfont.color': '#cbd5e1',
-                'xaxis.title.font.color': '#e2e8f0',
-                'yaxis.gridcolor': '#334155',
-                'yaxis.linecolor': '#475569',
-                'yaxis.zerolinecolor': '#475569',
-                'yaxis.tickfont.color': '#cbd5e1',
-                'yaxis.title.font.color': '#e2e8f0',
-                'legend.bgcolor': 'rgba(22,32,50,0.85)',
-                'legend.font.color': '#e2e8f0',
-                'hoverlabel.bgcolor': '#0f172a',
-                'hoverlabel.font.color': '#f1f5f9',
-            };
-        }
-        return {
-            paper_bgcolor: 'rgba(0,0,0,0)',
-            plot_bgcolor: '#ffffff',
-            'font.color': '#17233c',
-            'xaxis.gridcolor': '#e2e8f0',
-            'xaxis.linecolor': '#cbd5e1',
-            'xaxis.zerolinecolor': '#cbd5e1',
-            'xaxis.tickfont.color': '#475569',
-            'xaxis.title.font.color': '#17233c',
-            'yaxis.gridcolor': '#e2e8f0',
-            'yaxis.linecolor': '#cbd5e1',
-            'yaxis.zerolinecolor': '#cbd5e1',
-            'yaxis.tickfont.color': '#475569',
-            'yaxis.title.font.color': '#17233c',
-            'legend.bgcolor': 'rgba(255,255,255,0.85)',
-            'legend.font.color': '#17233c',
-            'hoverlabel.bgcolor': '#ffffff',
-            'hoverlabel.font.color': '#17233c',
-        };
-    };
-
-    const applyThemeToLayout = (baseLayout, theme) => {
+    const getThemeRelayout = (theme, hasYAxis2) => {
         const isDark = theme === 'dark';
         const textColor = isDark ? '#e2e8f0' : '#17233c';
         const tickColor = isDark ? '#cbd5e1' : '#475569';
         const gridColor = isDark ? '#334155' : '#e2e8f0';
         const lineColor = isDark ? '#475569' : '#cbd5e1';
+        const relayout = {
+            paper_bgcolor: 'rgba(0,0,0,0)',
+            plot_bgcolor: isDark ? '#162032' : '#ffffff',
+            'font.color': textColor,
+            'xaxis.gridcolor': gridColor,
+            'xaxis.linecolor': lineColor,
+            'xaxis.zerolinecolor': lineColor,
+            'xaxis.tickfont.color': tickColor,
+            'xaxis.title.font.color': textColor,
+            'yaxis.gridcolor': gridColor,
+            'yaxis.linecolor': lineColor,
+            'yaxis.zerolinecolor': lineColor,
+            'yaxis.tickfont.color': tickColor,
+            'yaxis.title.font.color': textColor,
+            'legend.bgcolor': isDark ? 'rgba(22,32,50,0.85)' : 'rgba(255,255,255,0.85)',
+            'legend.font.color': textColor,
+            'hoverlabel.bgcolor': isDark ? '#0f172a' : '#ffffff',
+            'hoverlabel.font.color': isDark ? '#f1f5f9' : '#17233c',
+        };
+        if (hasYAxis2) {
+            relayout['yaxis2.linecolor'] = lineColor;
+            relayout['yaxis2.zerolinecolor'] = lineColor;
+            relayout['yaxis2.tickfont.color'] = tickColor;
+            relayout['yaxis2.title.font.color'] = textColor;
+        }
+        return relayout;
+    };
+
+    const styleAxis = (axis, { gridColor, lineColor, tickColor, textColor, includeGrid }) => {
+        const styled = Object.assign({}, axis, {
+            linecolor: lineColor,
+            zerolinecolor: lineColor,
+            tickfont: Object.assign({}, axis && axis.tickfont, {
+                color: tickColor,
+            }),
+            title: Object.assign(
+                {},
+                typeof (axis && axis.title) === 'string'
+                    ? { text: axis.title }
+                    : (axis && axis.title),
+                { font: { color: textColor } },
+            ),
+        });
+        if (includeGrid) {
+            styled.gridcolor = gridColor;
+        }
+        return styled;
+    };
+
+    const applyThemeToLayout = (baseLayout, theme) => {
+        const isDark = theme === 'dark';
+        const palette = {
+            textColor: isDark ? '#e2e8f0' : '#17233c',
+            tickColor: isDark ? '#cbd5e1' : '#475569',
+            gridColor: isDark ? '#334155' : '#e2e8f0',
+            lineColor: isDark ? '#475569' : '#cbd5e1',
+        };
         const layout = Object.assign({}, baseLayout);
         layout.paper_bgcolor = 'rgba(0,0,0,0)';
         layout.plot_bgcolor = isDark ? '#162032' : '#ffffff';
         layout.font = Object.assign({}, baseLayout.font, {
-            color: textColor,
+            color: palette.textColor,
         });
-        layout.xaxis = Object.assign({}, baseLayout.xaxis, {
-            gridcolor: gridColor,
-            linecolor: lineColor,
-            zerolinecolor: lineColor,
-            tickfont: Object.assign({}, baseLayout.xaxis && baseLayout.xaxis.tickfont, {
-                color: tickColor,
-            }),
-            title: Object.assign(
-                {},
-                typeof (baseLayout.xaxis && baseLayout.xaxis.title) === 'string'
-                    ? { text: baseLayout.xaxis.title }
-                    : (baseLayout.xaxis && baseLayout.xaxis.title),
-                { font: { color: textColor } },
-            ),
-        });
-        layout.yaxis = Object.assign({}, baseLayout.yaxis, {
-            gridcolor: gridColor,
-            linecolor: lineColor,
-            zerolinecolor: lineColor,
-            tickfont: Object.assign({}, baseLayout.yaxis && baseLayout.yaxis.tickfont, {
-                color: tickColor,
-            }),
-            title: Object.assign(
-                {},
-                typeof (baseLayout.yaxis && baseLayout.yaxis.title) === 'string'
-                    ? { text: baseLayout.yaxis.title }
-                    : (baseLayout.yaxis && baseLayout.yaxis.title),
-                { font: { color: textColor } },
-            ),
-        });
+        layout.xaxis = styleAxis(baseLayout.xaxis, Object.assign({ includeGrid: true }, palette));
+        layout.yaxis = styleAxis(baseLayout.yaxis, Object.assign({ includeGrid: true }, palette));
+        if (baseLayout.yaxis2) {
+            layout.yaxis2 = styleAxis(baseLayout.yaxis2, Object.assign({ includeGrid: false }, palette));
+        }
         layout.legend = Object.assign({}, baseLayout.legend, {
             bgcolor: isDark ? 'rgba(22,32,50,0.85)' : 'rgba(255,255,255,0.85)',
-            font: { color: textColor },
+            font: { color: palette.textColor },
         });
         layout.hoverlabel = Object.assign({}, baseLayout.hoverlabel, {
             bgcolor: isDark ? '#0f172a' : '#ffffff',
@@ -128,14 +117,21 @@
             return;
         }
 
-        const themedLayout = applyThemeToLayout(payload.layout || {}, getActiveTheme());
+        if (!payload || !Array.isArray(payload.data)) {
+            showChartMessage(container, 'Chart data is unavailable.');
+            return;
+        }
+
+        const baseLayout = payload.layout || {};
+        const hasYAxis2 = Boolean(baseLayout.yaxis2);
+        const themedLayout = applyThemeToLayout(baseLayout, getActiveTheme());
         window.Plotly.newPlot(
             container,
             payload.data,
             themedLayout,
             payload.config,
         ).then(() => {
-            renderedCharts.push(container);
+            renderedCharts.push({ container, hasYAxis2 });
         }).catch(() => {
             showChartMessage(container, 'This chart could not be displayed.');
         });
@@ -148,8 +144,8 @@
         const theme = event && event.detail && event.detail.theme === 'dark'
             ? 'dark'
             : 'light';
-        const relayout = getThemeRelayout(theme);
-        renderedCharts.forEach((container) => {
+        renderedCharts.forEach(({ container, hasYAxis2 }) => {
+            const relayout = getThemeRelayout(theme, hasYAxis2);
             window.Plotly.relayout(container, relayout).catch(() => { });
         });
     });

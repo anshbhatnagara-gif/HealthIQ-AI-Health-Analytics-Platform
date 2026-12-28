@@ -765,12 +765,63 @@ class AnalyticsDashboardTests(TestCase):
         self.assertEqual(response.context['health_insights']['period'], 'week')
 
     def test_invalid_insight_interval_does_not_render_analytics(self):
-        response = self.client.get(self.url, {'period': 'year'})
+        response = self.client.get(self.url, {'period': 'decade'})
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.context['analytics_available'])
         self.assertIsNone(response.context['health_insights'])
         self.assertContains(response, 'Select a valid choice')
+
+    def test_dashboard_accepts_yearly_insight_interval(self):
+        date_value = timezone.localdate()
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.now() - timedelta(hours=1),
+            value=Decimal('68'),
+        )
+
+        response = self.client.get(
+            self.url,
+            {
+                'period': 'year',
+                'start_date': date_value.replace(year=date_value.year - 2, month=1, day=1).isoformat(),
+                'end_date': date_value.isoformat(),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['analytics_available'])
+        self.assertEqual(response.context['health_insights']['period'], 'year')
+
+    def test_dashboard_handles_excessive_date_range_and_overflow_with_form_error(self):
+        response = self.client.get(
+            self.url,
+            {
+                'period': 'week',
+                'start_date': '1900-01-01',
+                'end_date': '2025-12-31',
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context['analytics_available'])
+        self.assertIsNone(response.context['health_insights'])
+        self.assertEqual(response.context['chart_sections'], [])
+        self.assertContains(response, 'exceeds the maximum of 525')
+        self.assertContains(response, 'Check the date range')
+
+        overflow_response = self.client.get(
+            self.url,
+            {
+                'period': 'year',
+                'start_date': '0001-01-01',
+                'end_date': '0001-12-31',
+            },
+        )
+        self.assertEqual(overflow_response.status_code, 200)
+        self.assertFalse(overflow_response.context['analytics_available'])
+        self.assertIsNone(overflow_response.context['health_insights'])
+        self.assertContains(overflow_response, 'no representable prior period')
 
     def test_dashboard_data_is_user_scoped_and_excludes_private_notes(self):
         self.create_record(
@@ -955,3 +1006,389 @@ class AnalyticsDashboardTests(TestCase):
         self.assertIsNone(temp_c['data']['percentage_change'])
         self.assertContains(response, '<dt>Percent change</dt>', html=True)
         self.assertContains(response, '<dd>Unavailable</dd>', html=True)
+
+    def test_dashboard_fetches_health_records_once_with_shared_dataframe(self):
+        for day_offset, val in ((3, 68), (2, 72), (1, 76)):
+            self.create_record(
+                HealthRecord.RecordType.HEART_RATE,
+                recorded_at=timezone.now() - timedelta(days=day_offset),
+                value=Decimal(str(val)),
+            )
+
+        # Unfiltered: session + user + 1 HealthRecord + 1 HealthReport count + 1 EmailAddress = 5
+        with self.assertNumQueries(5) as unfiltered_queries:
+            response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        hr_queries = [
+            q['sql']
+            for q in unfiltered_queries.captured_queries
+            if 'health_records_healthrecord' in q['sql']
+        ]
+        self.assertEqual(len(hr_queries), 1)
+        self.assertEqual(response.context['total_records'], 3)
+
+        # Filtered: still exactly 1 HealthRecord query (5 total)
+        start_day = (timezone.localdate() - timedelta(days=3)).isoformat()
+        end_day = timezone.localdate().isoformat()
+        with self.assertNumQueries(5) as filtered_queries:
+            filtered_response = self.client.get(
+                self.url,
+                {'start_date': start_day, 'end_date': end_day, 'period': 'week'},
+            )
+        self.assertEqual(filtered_response.status_code, 200)
+        filtered_hr_queries = [
+            q['sql']
+            for q in filtered_queries.captured_queries
+            if 'health_records_healthrecord' in q['sql']
+        ]
+        self.assertEqual(len(filtered_hr_queries), 1)
+        self.assertEqual(filtered_response.context['total_records'], 3)
+
+    def test_dashboard_renders_advanced_analytics_controls_and_presets(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Last 30 days')
+        self.assertContains(response, 'Last 90 days')
+        self.assertContains(response, 'Last 1 year')
+        self.assertContains(response, 'Advanced Analytics: Period &amp; Multi-Metric Comparison')
+        self.assertContains(response, 'name="compare_a_start"')
+        self.assertContains(response, 'name="compare_a_end"')
+        self.assertContains(response, 'name="compare_b_start"')
+        self.assertContains(response, 'name="compare_b_end"')
+        self.assertContains(response, 'name="compare_mode"')
+        for key in (
+            'blood_pressure:systolic',
+            'blood_pressure:diastolic',
+            'heart_rate:value',
+            'blood_glucose:value',
+            'body_temperature:value:c',
+            'body_temperature:value:f',
+        ):
+            self.assertContains(response, f'value="{key}"')
+
+    def test_dashboard_period_comparison_valid_far_apart_single_hr_query_and_overlap(self):
+        # Far-apart Period A (2022) and Period B (2025)
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.make_aware(datetime(2022, 1, 5, 10, 0), timezone.get_current_timezone()),
+            value=Decimal('60'),
+            notes='Secret period A note',
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.make_aware(datetime(2025, 6, 5, 10, 0), timezone.get_current_timezone()),
+            value=Decimal('90'),
+            notes='Secret period B note',
+        )
+        # Other user record must stay isolated
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            user=self.other_user,
+            recorded_at=timezone.make_aware(datetime(2025, 6, 5, 11, 0), timezone.get_current_timezone()),
+            value=Decimal('199'),
+            notes='Other user secret note',
+        )
+
+        with self.assertNumQueries(5) as queries:
+            response = self.client.get(
+                self.url,
+                {
+                    'period': 'year',
+                    'compare_a_start': '2022-01-01',
+                    'compare_a_end': '2022-01-10',
+                    'compare_b_start': '2025-06-01',
+                    'compare_b_end': '2025-06-10',
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        hr_queries = [
+            q['sql']
+            for q in queries.captured_queries
+            if 'health_records_healthrecord' in q['sql']
+        ]
+        self.assertEqual(len(hr_queries), 1)
+        self.assertTrue(response.context['analytics_available'])
+        self.assertTrue(response.context['advanced_panel_open'])
+        self.assertIsNotNone(response.context['period_comparison'])
+        self.assertEqual(len(response.context['period_comparison_plots']), 1)
+        self.assertContains(response, 'Period A vs. Period B')
+        self.assertContains(response, '50.00%')
+        self.assertNotContains(response, 'Secret period A note')
+        self.assertNotContains(response, 'Secret period B note')
+        self.assertNotContains(response, 'Other user secret note')
+        self.assertNotContains(response, '199.00')
+
+        # Overlapping range shows overlap warning banner
+        overlap_resp = self.client.get(
+            self.url,
+            {
+                'compare_a_start': '2025-06-01',
+                'compare_a_end': '2025-06-06',
+                'compare_b_start': '2025-06-05',
+                'compare_b_end': '2025-06-10',
+            },
+        )
+        self.assertEqual(overlap_resp.status_code, 200)
+        self.assertContains(overlap_resp, 'overlap by 2 days')
+
+    def test_dashboard_period_comparison_validation_errors(self):
+        cases = (
+            (
+                {'compare_a_start': '2025-01-01'},
+                'Enter both start and end dates for Period A.',
+            ),
+            (
+                {'compare_b_end': '2025-02-10'},
+                'Enter both start and end dates for Period B.',
+            ),
+            (
+                {'compare_a_start': '2025-01-01', 'compare_a_end': '2025-01-10'},
+                'Enter both Period A and Period B date ranges to compare periods.',
+            ),
+            (
+                {
+                    'compare_a_start': '2025-01-10',
+                    'compare_a_end': '2025-01-01',
+                    'compare_b_start': '2025-02-01',
+                    'compare_b_end': '2025-02-10',
+                },
+                'Period A start date must be on or before Period A end date.',
+            ),
+            (
+                {
+                    'compare_a_start': '2025-01-01',
+                    'compare_a_end': '2025-01-10',
+                    'compare_b_start': '2025-01-01',
+                    'compare_b_end': '2025-01-10',
+                },
+                'Period A and Period B must cover different date ranges.',
+            ),
+        )
+        for params, expected_error in cases:
+            with self.subTest(params=params):
+                response = self.client.get(self.url, params)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.context['analytics_available'])
+                self.assertIsNone(response.context['period_comparison'])
+                self.assertContains(response, expected_error)
+
+    def test_dashboard_multi_metric_dual_axis_normalized_empty_and_validation(self):
+        from analytics_engine.forms import AnalyticsDateRangeForm
+
+        tz = timezone.get_current_timezone()
+        d1 = timezone.localdate() - timedelta(days=2)
+        d2 = timezone.localdate() - timedelta(days=1)
+        for day_val, hr_val, g_val in ((d1, 60, 100), (d2, 80, 100)):
+            self.create_record(
+                HealthRecord.RecordType.HEART_RATE,
+                recorded_at=timezone.make_aware(datetime.combine(day_val, datetime.min.time().replace(hour=10)), tz),
+                value=Decimal(str(hr_val)),
+            )
+            self.create_record(
+                HealthRecord.RecordType.BLOOD_GLUCOSE,
+                recorded_at=timezone.make_aware(datetime.combine(day_val, datetime.min.time().replace(hour=10)), tz),
+                value=Decimal(str(g_val)),
+                unit=HealthRecord.Unit.MG_DL,
+            )
+
+        # Dual axis with 2 units -> yaxis2 present & still 1 HealthRecord query (5 total)
+        with self.assertNumQueries(5) as queries:
+            dual_resp = self.client.get(
+                self.url,
+                {
+                    'compare_mode': 'dual_axis',
+                    'compare_metrics': ['heart_rate:value', 'blood_glucose:value'],
+                },
+            )
+        self.assertEqual(dual_resp.status_code, 200)
+        hr_queries = [
+            q['sql']
+            for q in queries.captured_queries
+            if 'health_records_healthrecord' in q['sql']
+        ]
+        self.assertEqual(len(hr_queries), 1)
+        mm_plot = dual_resp.context['multi_metric_plot']
+        self.assertEqual(mm_plot['axis_strategy'], 'dual_axis')
+        self.assertIn('yaxis2', mm_plot['payload']['layout'])
+        self.assertContains(dual_resp, 'Selected metrics overlay')
+        self.assertContains(dual_resp, 'Dual axis (BPM vs. mg/dL)')
+
+        # Normalized mode skips constant-value glucose series (zero variance)
+        norm_resp = self.client.get(
+            self.url,
+            {
+                'compare_mode': 'normalized',
+                'compare_metrics': ['heart_rate:value', 'blood_glucose:value'],
+            },
+        )
+        self.assertEqual(norm_resp.status_code, 200)
+        self.assertContains(norm_resp, 'Normalized (z-score)')
+        self.assertContains(norm_resp, 'constant values (zero variance)')
+
+        # Dual-axis with >2 distinct units rejected cleanly
+        too_many_units = self.client.get(
+            self.url,
+            {
+                'compare_mode': 'dual_axis',
+                'compare_metrics': ['heart_rate:value', 'blood_glucose:value', 'blood_pressure:systolic'],
+            },
+        )
+        self.assertEqual(too_many_units.status_code, 200)
+        self.assertFalse(too_many_units.context['analytics_available'])
+        self.assertContains(too_many_units, 'Dual-axis mode supports at most two distinct units')
+
+        # Invalid metric key rejected cleanly
+        invalid_key_resp = self.client.get(
+            self.url,
+            {'compare_metrics': ['not:valid']},
+        )
+        self.assertEqual(invalid_key_resp.status_code, 200)
+        self.assertFalse(invalid_key_resp.context['analytics_available'])
+        self.assertContains(invalid_key_resp, 'Select a valid choice')
+
+        # Form rejects >6 selected metrics explicitly
+        form = AnalyticsDateRangeForm(
+            data={
+                'compare_mode': 'normalized',
+                'compare_metrics': [
+                    'blood_pressure:systolic',
+                    'blood_pressure:diastolic',
+                    'heart_rate:value',
+                    'blood_glucose:value',
+                    'body_temperature:value:c',
+                    'body_temperature:value:f',
+                    'extra:key',
+                ],
+            }
+        )
+        self.assertFalse(form.is_valid())
+
+        # Empty comparison result in a future-free empty past window
+        empty_resp = self.client.get(
+            self.url,
+            {
+                'start_date': '2018-01-01',
+                'end_date': '2018-01-10',
+                'compare_a_start': '2018-01-01',
+                'compare_a_end': '2018-01-05',
+                'compare_b_start': '2018-01-06',
+                'compare_b_end': '2018-01-10',
+            },
+        )
+        self.assertEqual(empty_resp.status_code, 200)
+        self.assertContains(empty_resp, 'No measurements recorded in either Period A or Period B.')
+
+    def test_advanced_panel_stays_closed_for_default_compare_mode_only(self):
+        today = timezone.localdate()
+        basic_resp = self.client.get(
+            self.url,
+            {
+                'period': 'week',
+                'start_date': (today - timedelta(days=6)).isoformat(),
+                'end_date': today.isoformat(),
+                'compare_mode': 'dual_axis',
+            },
+        )
+        self.assertEqual(basic_resp.status_code, 200)
+        self.assertFalse(basic_resp.context['advanced_panel_open'])
+
+        normalized_resp = self.client.get(self.url, {'compare_mode': 'normalized'})
+        self.assertEqual(normalized_resp.status_code, 200)
+        self.assertTrue(normalized_resp.context['advanced_panel_open'])
+
+        metric_resp = self.client.get(self.url, {'compare_metrics': ['heart_rate:value']})
+        self.assertEqual(metric_resp.status_code, 200)
+        self.assertTrue(metric_resp.context['advanced_panel_open'])
+
+        partial_date_resp = self.client.get(self.url, {'compare_a_start': '2025-01-01'})
+        self.assertEqual(partial_date_resp.status_code, 200)
+        self.assertTrue(partial_date_resp.context['advanced_panel_open'])
+
+    def test_dashboard_computes_period_and_multi_metric_comparisons_once(self):
+        from analytics_engine.services import (
+            compare_date_ranges as real_compare_date_ranges,
+            compare_multiple_metrics as real_compare_multiple_metrics,
+        )
+
+        tz = timezone.get_current_timezone()
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.make_aware(datetime(2025, 1, 5, 10, 0), tz),
+            value=Decimal('64'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.make_aware(datetime(2025, 2, 5, 10, 0), tz),
+            value=Decimal('76'),
+        )
+
+        with (
+            patch('accounts.views.compare_date_ranges', wraps=real_compare_date_ranges) as mock_period_cmp,
+            patch('accounts.views.compare_multiple_metrics', wraps=real_compare_multiple_metrics) as mock_mm_cmp,
+            self.assertNumQueries(5) as queries,
+        ):
+            response = self.client.get(
+                self.url,
+                {
+                    'compare_a_start': '2025-01-01',
+                    'compare_a_end': '2025-01-10',
+                    'compare_b_start': '2025-02-01',
+                    'compare_b_end': '2025-02-10',
+                    'compare_metrics': ['heart_rate:value'],
+                    'compare_mode': 'dual_axis',
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(mock_period_cmp.call_count, 1)
+        self.assertEqual(mock_mm_cmp.call_count, 1)
+        hr_queries = [
+            q['sql']
+            for q in queries.captured_queries
+            if 'health_records_healthrecord' in q['sql']
+        ]
+        self.assertEqual(len(hr_queries), 1)
+        self.assertEqual(len(response.context['period_comparison_plots']), 1)
+        self.assertIsNotNone(response.context['multi_metric_plot'])
+
+    def test_previous_period_comparison_card_shows_percentage_change_and_zero_baseline_fallback(self):
+        tz = timezone.get_current_timezone()
+        start_day = timezone.localdate() - timedelta(days=3)
+        end_day = timezone.localdate() - timedelta(days=2)
+
+        # Heart rate: previous 80.0 -> current 100.0 (+25.00%)
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.make_aware(datetime.combine(start_day - timedelta(days=1), datetime.min.time().replace(hour=10)), tz),
+            value=Decimal('80'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            recorded_at=timezone.make_aware(datetime.combine(start_day, datetime.min.time().replace(hour=10)), tz),
+            value=Decimal('100'),
+        )
+        # Body temperature °C: previous 0.0 -> current 2.0 (% change unavailable)
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            recorded_at=timezone.make_aware(datetime.combine(start_day - timedelta(days=1), datetime.min.time().replace(hour=10)), tz),
+            value=Decimal('0.00'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            recorded_at=timezone.make_aware(datetime.combine(start_day, datetime.min.time().replace(hour=10)), tz),
+            value=Decimal('2.00'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+
+        response = self.client.get(
+            self.url,
+            {
+                'start_date': start_day.isoformat(),
+                'end_date': end_day.isoformat(),
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '25.00%')
+        self.assertContains(response, '% change unavailable')

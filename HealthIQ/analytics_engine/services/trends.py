@@ -9,8 +9,13 @@ from django.core.exceptions import ValidationError
 
 from health_records.models import HealthRecord
 
+from .descriptive import compute_series_statistics
 from .metrics import filter_valid_metric_records
-from .records import get_user_records_dataframe, prepare_time_series_dataframe
+from .records import (
+    get_user_records_dataframe,
+    prepare_time_series_dataframe,
+    resolve_records_dataframe,
+)
 
 TrendDirection = Literal[
     'increasing',
@@ -152,34 +157,15 @@ def _compute_variability(values: np.ndarray) -> VariabilitySummary:
     if values.size == 0:
         return _empty_variability()
 
-    val_min = float(np.min(values))
-    val_max = float(np.max(values))
-    val_range = val_max - val_min
-    q75, q25 = np.percentile(values, [75, 25])
-    iqr = float(q75 - q25)
-    mean_val = float(np.mean(values))
-
-    if values.size >= 2:
-        std_val = float(np.std(values, ddof=1))
-        var_val = float(np.var(values, ddof=1))
-        cov = (
-            (std_val / abs(mean_val)) * 100.0
-            if mean_val != 0.0
-            else None
-        )
-    else:
-        std_val = None
-        var_val = None
-        cov = None
-
+    stats = compute_series_statistics(values)
     return {
-        'standard_deviation': _round_finite(std_val),
-        'variance': _round_finite(var_val),
-        'min': _round_finite(val_min),
-        'max': _round_finite(val_max),
-        'range': _round_finite(val_range),
-        'iqr': _round_finite(iqr),
-        'coefficient_of_variation': _round_finite(cov),
+        'standard_deviation': _round_finite(stats['std']),
+        'variance': _round_finite(stats['variance']),
+        'min': _round_finite(stats['min']),
+        'max': _round_finite(stats['max']),
+        'range': _round_finite(stats['range']),
+        'iqr': _round_finite(stats['iqr']),
+        'coefficient_of_variation': _round_finite(stats['coefficient_of_variation']),
     }
 
 
@@ -369,14 +355,17 @@ def get_user_health_trends(
     end_date: date | datetime | None = None,
     record_type: str | None = None,
     thresholds: TrendThresholds | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> UserHealthTrends:
     """Return unit-safe, owner-scoped descriptive trend summaries."""
     active_thresholds = thresholds or TrendThresholds()
-    dataframe = get_user_records_dataframe(
+    dataframe = resolve_records_dataframe(
         user,
         start_date=start_date,
         end_date=end_date,
         record_type=record_type,
+        dataframe=dataframe,
+        fetcher=get_user_records_dataframe,
     )
 
     metrics: list[MetricTrendGroup] = []

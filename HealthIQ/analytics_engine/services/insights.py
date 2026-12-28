@@ -1,3 +1,4 @@
+import math
 from datetime import date, datetime, timedelta
 from typing import Literal
 
@@ -10,9 +11,14 @@ from health_records.models import HealthRecord
 
 from .descriptive import build_descriptive_summary
 from .metrics import filter_valid_metric_records
-from .records import get_user_records_dataframe, prepare_time_series_dataframe
+from .records import (
+    get_user_records_dataframe,
+    prepare_time_series_dataframe,
+    resolve_records_dataframe,
+)
 
-InsightPeriod = Literal['week', 'month']
+InsightPeriod = Literal['week', 'month', 'year']
+MAX_INSIGHT_BUCKETS = 525
 
 _METRICS = (
     (
@@ -63,17 +69,16 @@ def _validate_period_range(
         raise ValidationError('Insight date filters must be calendar dates.')
     if start_date > end_date:
         raise ValidationError('The start of the date range must not follow its end.')
-    if period == 'week':
-        return 'week'
-    if period == 'month':
-        return 'month'
-    else:
-        raise ValidationError({'period': 'Select week or month.'})
+    if period in ('week', 'month', 'year'):
+        return period
+    raise ValidationError({'period': 'Select week, month, or year.'})
 
 
 def _period_start(day: date, period: InsightPeriod) -> date:
     if period == 'week':
         return day - timedelta(days=day.weekday())
+    if period == 'year':
+        return date(day.year, 1, 1)
     return day.replace(day=1)
 
 
@@ -81,6 +86,8 @@ def _next_period(day: date, period: InsightPeriod) -> date:
     try:
         if period == 'week':
             return day + timedelta(days=7)
+        if period == 'year':
+            return date(day.year + 1, 1, 1)
         if day.month == 12:
             return day.replace(year=day.year + 1, month=1)
         return day.replace(month=day.month + 1)
@@ -91,7 +98,64 @@ def _next_period(day: date, period: InsightPeriod) -> date:
 def _period_label(day: date, period: InsightPeriod) -> str:
     if period == 'week':
         return f'Week of {day.isoformat()}'
+    if period == 'year':
+        return str(day.year)
     return day.strftime('%B %Y')
+
+
+def _estimate_bucket_count(
+    first_period: date,
+    last_period: date,
+    period: InsightPeriod,
+) -> int:
+    if first_period > last_period:
+        return 0
+    if period == 'week':
+        return ((last_period - first_period).days // 7) + 1
+    if period == 'month':
+        return (
+            (last_period.year - first_period.year) * 12
+            + (last_period.month - first_period.month)
+            + 1
+        )
+    return (last_period.year - first_period.year) + 1
+
+
+def _validate_bucket_limit(
+    start_date: date,
+    end_date: date,
+    period: InsightPeriod,
+) -> tuple[date, date, int]:
+    first_period = _period_start(start_date, period)
+    last_period = _period_start(end_date, period)
+    bucket_count = _estimate_bucket_count(first_period, last_period, period)
+    if bucket_count > MAX_INSIGHT_BUCKETS:
+        raise ValidationError(
+            f'The selected date range spans {bucket_count} {period} periods, '
+            f'which exceeds the maximum of {MAX_INSIGHT_BUCKETS}. '
+            'Select a shorter date range or a wider interval (month or year).'
+        )
+    return first_period, last_period, bucket_count
+
+
+def _generate_periods(
+    start_date: date,
+    end_date: date,
+    period: InsightPeriod,
+) -> list[date]:
+    first_period, last_period, _ = _validate_bucket_limit(
+        start_date,
+        end_date,
+        period,
+    )
+    periods: list[date] = []
+    current_period = first_period
+    while True:
+        periods.append(current_period)
+        if current_period >= last_period:
+            break
+        current_period = _next_period(current_period, period)
+    return periods
 
 
 def _empty_statistics(record_type: str) -> dict[str, float | None]:
@@ -201,47 +265,66 @@ def _build_period_series(
     end_date: date,
     period: InsightPeriod,
 ) -> list[dict[str, object]]:
-    first_period = _period_start(start_date, period)
-    last_period = _period_start(end_date, period)
-    periods = []
-    current_period = first_period
-    while current_period <= last_period:
-        periods.append(current_period)
-        current_period = _next_period(current_period, period)
+    periods = _generate_periods(start_date, end_date, period)
 
     series = []
     for record_type, label, unit, group in _metric_groups(dataframe):
+        summaries_by_bucket: dict[date, dict[str, int | float | None]] = {}
+        if not group.empty:
+            scoped = _records_for_range(group, start_date, end_date)
+            if not scoped.empty:
+                scoped['_bucket_start'] = [
+                    _period_start(day, period)
+                    for day in scoped['_local_date']
+                ]
+                for bucket_start, bucket_df in scoped.groupby(
+                    '_bucket_start',
+                    sort=False,
+                ):
+                    summaries_by_bucket[bucket_start] = _summarize_records(
+                        bucket_df,
+                        record_type,
+                    )
+
+        empty_stats = _empty_statistics(record_type)
         points = []
+        has_measurements = False
         for period_start in periods:
-            period_end = _next_period(period_start, period) - timedelta(days=1)
-            records = _records_for_range(
-                group,
-                max(start_date, period_start),
-                min(end_date, period_end),
-            )
-            summary = _summarize_records(records, record_type)
-            statistics = {
-                key: value
-                for key, value in summary.items()
-                if key != 'measurement_count'
-            }
-            points.append(
-                {
-                    'period_start': period_start.isoformat(),
-                    'label': _period_label(period_start, period),
-                    'measurement_count': summary['measurement_count'],
-                    'statistics': statistics,
-                    'statistic_rows': _statistic_rows(statistics, record_type),
+            summary = summaries_by_bucket.get(period_start)
+            if summary is None:
+                points.append(
+                    {
+                        'period_start': period_start.isoformat(),
+                        'label': _period_label(period_start, period),
+                        'measurement_count': 0,
+                        'statistics': dict(empty_stats),
+                        'statistic_rows': [],
+                    }
+                )
+            else:
+                measurement_count = summary['measurement_count']
+                if measurement_count:
+                    has_measurements = True
+                statistics = {
+                    key: value
+                    for key, value in summary.items()
+                    if key != 'measurement_count'
                 }
-            )
+                points.append(
+                    {
+                        'period_start': period_start.isoformat(),
+                        'label': _period_label(period_start, period),
+                        'measurement_count': measurement_count,
+                        'statistics': statistics,
+                        'statistic_rows': _statistic_rows(statistics, record_type),
+                    }
+                )
         series.append(
             {
                 'record_type': record_type,
                 'label': label,
                 'unit': unit,
-                'has_measurements': any(
-                    point['measurement_count'] for point in points
-                ),
+                'has_measurements': has_measurements,
                 'points': points,
             }
         )
@@ -262,6 +345,7 @@ def _comparison_rows(
         current_value = current[key]
         previous_value = previous[key]
         change = None
+        percentage_change = None
         if (
             current['measurement_count']
             and previous['measurement_count']
@@ -269,12 +353,17 @@ def _comparison_rows(
             and previous_value is not None
         ):
             change = round(current_value - previous_value, 2)
+            if previous_value != 0:
+                pct = ((current_value - previous_value) / abs(previous_value)) * 100.0
+                if math.isfinite(pct):
+                    percentage_change = round(pct, 2)
         rows.append(
             {
                 'label': label,
                 'current': current_value,
                 'previous': previous_value,
                 'change': change,
+                'percentage_change': percentage_change,
             }
         )
     return rows
@@ -391,6 +480,12 @@ def _default_period_start(end_date: date, period: InsightPeriod) -> date:
     try:
         if period == 'week':
             return _period_start(end_date, period) - timedelta(weeks=11)
+        if period == 'year':
+            if end_date.year <= 4:
+                raise ValidationError(
+                    'The selected period exceeds the supported date range.'
+                )
+            return date(end_date.year - 4, 1, 1)
         year = end_date.year
         month = end_date.month - 11
         while month <= 0:
@@ -407,20 +502,24 @@ def get_user_health_insights(
     start_date: date | None = None,
     end_date: date | None = None,
     period: str = 'month',
+    dataframe: pd.DataFrame | None = None,
 ) -> dict[str, object]:
     """Return descriptive, unit-aware period and cadence summaries for one user."""
-    if period not in ('week', 'month'):
-        raise ValidationError({'period': 'Select week or month.'})
+    if period not in ('week', 'month', 'year'):
+        raise ValidationError({'period': 'Select week, month, or year.'})
     today = timezone.localdate()
     end_date = end_date or today
     start_date = start_date or _default_period_start(end_date, period)
     period = _validate_period_range(start_date, end_date, period)
+    _validate_bucket_limit(start_date, end_date, period)
     previous_start, previous_end = _previous_range(start_date, end_date)
 
-    dataframe = get_user_records_dataframe(
+    dataframe = resolve_records_dataframe(
         user,
         start_date=previous_start,
         end_date=end_date,
+        dataframe=dataframe,
+        fetcher=get_user_records_dataframe,
     )
     localized = _localize_records(dataframe)
     current_records = _records_for_range(localized, start_date, end_date)

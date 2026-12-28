@@ -4,11 +4,14 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timezone
 from typing import Any, TypedDict
 
+import pandas as pd
 import plotly.graph_objects as go
 from django.contrib.auth.base_user import AbstractBaseUser
 
 from health_records.models import HealthRecord
 
+from .comparisons import compare_date_ranges
+from .multi_metric import compare_multiple_metrics
 from .metrics import (
     MetricAnalytics,
     get_blood_glucose_analytics,
@@ -16,7 +19,12 @@ from .metrics import (
     get_body_temperature_analytics,
     get_heart_rate_analytics,
 )
-from .trends import DEFAULT_MINIMUM_TREND_POINTS, DEFAULT_ROLLING_WINDOW
+from .trends import (
+    DEFAULT_MINIMUM_TREND_POINTS,
+    DEFAULT_ROLLING_WINDOW,
+    TrendThresholds,
+    calculate_component_trend,
+)
 
 
 class SerializedFigure(TypedDict):
@@ -182,20 +190,28 @@ def _rolling_average_series(
     value_field: str,
     window: int = DEFAULT_ROLLING_WINDOW,
 ) -> tuple[list[datetime], list[float]]:
+    if not points:
+        return [], []
+    series_df = pd.DataFrame(
+        [
+            {'recorded_at': point['recorded_at'], value_field: point.get(value_field)}
+            for point in points
+        ]
+    )
+    trend = calculate_component_trend(
+        series_df,
+        value_column=value_field,
+        component_name=value_field,
+        thresholds=TrendThresholds(rolling_window=window),
+    )
     xs: list[datetime] = []
     ys: list[float] = []
-    values: list[float] = []
-    for point in points:
-        raw = point.get(value_field)
-        val = _finite_value(raw)
-        if val is None:
-            continue
-        values.append(val)
-        window_slice = values[-window:]
-        avg = sum(window_slice) / len(window_slice)
-        if math.isfinite(avg):
-            xs.append(point['recorded_at'])
-            ys.append(round(avg, 4))
+    for item in trend['rolling_average']:
+        parsed_ts = _parse_timestamp(item['recorded_at'])
+        rolling_val = _finite_value(item['rolling_average'])
+        if parsed_ts is not None and rolling_val is not None:
+            xs.append(parsed_ts)
+            ys.append(rolling_val)
     return xs, ys
 
 
@@ -253,12 +269,14 @@ def build_blood_pressure_chart(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> ChartPayload:
     """Create a two-trace systolic/diastolic Plotly chart for the supplied user."""
     analytics = get_blood_pressure_analytics(
         user,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )
     unit = HealthRecord.Unit.MMHG
     points = _metric_trend_points(analytics, unit, ('systolic', 'diastolic'))
@@ -315,12 +333,14 @@ def build_heart_rate_chart(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> ChartPayload:
     """Create a user-scoped heart-rate trend chart."""
     analytics = get_heart_rate_analytics(
         user,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )
     return _build_value_chart(
         analytics,
@@ -337,12 +357,14 @@ def build_blood_glucose_chart(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> ChartPayload:
     """Create a user-scoped blood-glucose trend chart without meal-status inference."""
     analytics = get_blood_glucose_analytics(
         user,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )
     return _build_value_chart(
         analytics,
@@ -359,12 +381,14 @@ def build_body_temperature_chart(
     *,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
+    dataframe: pd.DataFrame | None = None,
 ) -> ChartPayload:
     """Create independent temperature figures for each stored unit."""
     analytics = get_body_temperature_analytics(
         user,
         start_date=start_date,
         end_date=end_date,
+        dataframe=dataframe,
     )
     figures: list[SerializedFigure] = []
     measurement_count = 0
@@ -418,3 +442,275 @@ def build_body_temperature_chart(
         figures,
         measurement_count,
     )
+
+
+def _build_period_comparison_chart_from_data(
+    comparison: dict[str, Any],
+) -> dict[str, Any]:
+    """Serialize grouped summary bar charts from a precomputed period comparison."""
+    period_a_label = f"Period A ({comparison['period_a']['label']})"
+    period_b_label = f"Period B ({comparison['period_b']['label']})"
+    stat_specs = (
+        ('Mean', 'mean'),
+        ('Median', 'median'),
+        ('Minimum', 'min'),
+        ('Maximum', 'max'),
+    )
+
+    figures: list[dict[str, Any]] = []
+    for metric in comparison['metrics']:
+        if metric['period_a_count'] == 0 and metric['period_b_count'] == 0:
+            continue
+
+        unit = metric['unit']
+        label = metric['label']
+        record_type = metric['record_type']
+        categories: list[str] = []
+        values_a: list[float | None] = []
+        values_b: list[float | None] = []
+
+        if record_type == HealthRecord.RecordType.BLOOD_PRESSURE:
+            for comp_key, comp_prefix in (
+                ('systolic', 'Systolic'),
+                ('diastolic', 'Diastolic'),
+            ):
+                comp = metric['components'][comp_key]
+                for stat_label, stat_key in stat_specs:
+                    categories.append(f'{comp_prefix} {stat_label}')
+                    values_a.append(_finite_value(comp['period_a'].get(stat_key)))
+                    values_b.append(_finite_value(comp['period_b'].get(stat_key)))
+        else:
+            comp = metric['components']['value']
+            for stat_label, stat_key in stat_specs:
+                categories.append(stat_label)
+                values_a.append(_finite_value(comp['period_a'].get(stat_key)))
+                values_b.append(_finite_value(comp['period_b'].get(stat_key)))
+
+        figure = _new_figure(
+            f'{label} Period Comparison ({unit})',
+            f'{label} ({unit})',
+            show_legend=True,
+        )
+        figure.update_layout(barmode='group')
+        figure.update_xaxes(
+            title_text='Summary statistic',
+            type='category',
+            tickformat=None,
+        )
+        for trace_name, trace_values, color in (
+            (period_a_label, values_a, '#2878A8'),
+            (period_b_label, values_b, '#38A389'),
+        ):
+            figure.add_trace(
+                go.Bar(
+                    name=trace_name,
+                    x=categories,
+                    y=trace_values,
+                    marker={'color': color},
+                    hovertemplate=(
+                        f'{trace_name}<br>%{{x}}: %{{y:.2f}} {unit}<extra></extra>'
+                    ),
+                )
+            )
+
+        serialized = _serialize_figure(figure, unit)
+        figures.append(
+            {
+                'record_type': record_type,
+                'label': label,
+                **serialized,
+            }
+        )
+
+    return {
+        'period_a': comparison['period_a'],
+        'period_b': comparison['period_b'],
+        'overlap_detected': comparison['overlap_detected'],
+        'overlap_days': comparison['overlap_days'],
+        'disclaimer': comparison['disclaimer'],
+        'figures': figures,
+    }
+
+
+def build_period_comparison_chart(
+    user: AbstractBaseUser,
+    period_a_start: date,
+    period_a_end: date,
+    period_b_start: date,
+    period_b_end: date,
+    *,
+    dataframe: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """Create unit-separate grouped summary bar charts comparing Period A and Period B."""
+    comparison = compare_date_ranges(
+        user,
+        period_a_start,
+        period_a_end,
+        period_b_start,
+        period_b_end,
+        dataframe=dataframe,
+    )
+    return _build_period_comparison_chart_from_data(comparison)
+
+
+_MULTI_METRIC_COLORS = (
+    '#2878A8',
+    '#38A389',
+    '#D97706',
+    '#7C3AED',
+    '#DC2626',
+    '#0891B2',
+)
+
+
+def _build_multi_metric_comparison_chart_from_data(
+    comparison: dict[str, Any],
+) -> dict[str, Any]:
+    """Serialize a multi-metric Plotly chart from precomputed comparison data."""
+    axis_strategy = comparison['axis_strategy']
+    distinct_units = comparison['distinct_units']
+
+    if axis_strategy == 'normalized':
+        title = 'Multi-Metric Comparison (Normalized z-score)'
+        y_title = 'Standardized relative score (z-score, SD from series mean)'
+    elif axis_strategy == 'dual_axis':
+        title = (
+            f'Multi-Metric Comparison '
+            f'({distinct_units[0]} vs. {distinct_units[1]})'
+        )
+        y_title = f'Value ({distinct_units[0]})'
+    else:
+        title = f'Multi-Metric Comparison ({distinct_units[0]})'
+        y_title = f'Value ({distinct_units[0]})'
+
+    figure = _new_figure(title, y_title, show_legend=True)
+    if axis_strategy == 'dual_axis':
+        figure.update_layout(
+            yaxis2={
+                'title': f'Value ({distinct_units[1]})',
+                'overlaying': 'y',
+                'side': 'right',
+                'showgrid': False,
+                'zeroline': False,
+            },
+            margin={'l': 65, 'r': 65, 't': 65, 'b': 65},
+        )
+
+    skipped_series: list[dict[str, str | None]] = []
+    for index, series in enumerate(comparison['series']):
+        color = _MULTI_METRIC_COLORS[index % len(_MULTI_METRIC_COLORS)]
+        label = series['label']
+        unit = series['unit']
+        points = series['points']
+
+        if axis_strategy == 'normalized':
+            if not series['normalization_available']:
+                skipped_series.append(
+                    {
+                        'key': series['key'],
+                        'label': label,
+                        'unit': unit,
+                        'reason': series['normalization_unavailable_reason'],
+                    }
+                )
+                continue
+            valid_points = [
+                point for point in points if point['z_score'] is not None
+            ]
+            figure.add_trace(
+                go.Scatter(
+                    name=f'{label} ({unit})',
+                    x=[point['recorded_at'] for point in valid_points],
+                    y=[point['z_score'] for point in valid_points],
+                    customdata=[
+                        [point['raw_value'], point['unit']]
+                        for point in valid_points
+                    ],
+                    mode='lines+markers',
+                    line={'color': color, 'width': 2},
+                    marker={'size': 7},
+                    hovertemplate=(
+                        '%{x|%b %d, %Y %H:%M}<br>'
+                        f'{label}: %{{y:.2f}} z-score '
+                        '(raw: %{customdata[0]:.2f} %{customdata[1]})'
+                        '<extra></extra>'
+                    ),
+                )
+            )
+        else:
+            axis_ref = 'y2' if series['axis'] == 'y2' else 'y'
+            figure.add_trace(
+                go.Scatter(
+                    name=f'{label} ({unit})',
+                    x=[point['recorded_at'] for point in points],
+                    y=[point['raw_value'] for point in points],
+                    customdata=[
+                        [point['raw_value'], point['unit']]
+                        for point in points
+                    ],
+                    yaxis=axis_ref,
+                    mode='lines+markers',
+                    line={'color': color, 'width': 2},
+                    marker={'size': 7},
+                    hovertemplate=(
+                        '%{x|%b %d, %Y %H:%M}<br>'
+                        f'{label}: %{{customdata[0]:.2f}} %{{customdata[1]}}'
+                        '<extra></extra>'
+                    ),
+                )
+            )
+
+    serialized = _serialize_figure(
+        figure,
+        'z-score' if axis_strategy == 'normalized' else ' / '.join(distinct_units),
+    )
+    return {
+        'mode': comparison['mode'],
+        'axis_strategy': axis_strategy,
+        'distinct_units': distinct_units,
+        'start_date': comparison['start_date'],
+        'end_date': comparison['end_date'],
+        'daily_co_occurrence_count': comparison['daily_co_occurrence_count'],
+        'daily_co_occurrence_dates': comparison['daily_co_occurrence_dates'],
+        'disclaimer': comparison['disclaimer'],
+        'skipped_series': skipped_series,
+        'series': [
+            {
+                'key': series['key'],
+                'label': series['label'],
+                'unit': series['unit'],
+                'axis': series['axis'],
+                'measurement_count': series['measurement_count'],
+                'active_days': series['active_days'],
+                'normalization_available': series['normalization_available'],
+                'normalization_unavailable_reason': series[
+                    'normalization_unavailable_reason'
+                ],
+                'statistics': series['statistics'],
+            }
+            for series in comparison['series']
+        ],
+        'figure': serialized['figure'],
+        'config': serialized['config'],
+    }
+
+
+def build_multi_metric_comparison_chart(
+    user: AbstractBaseUser,
+    series_keys: Sequence[str],
+    *,
+    start_date: date | datetime | None = None,
+    end_date: date | datetime | None = None,
+    mode: str = 'dual_axis',
+    dataframe: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """Create a unit-safe single-axis, dual-axis, or z-score multi-metric Plotly chart."""
+    comparison = compare_multiple_metrics(
+        user,
+        series_keys,
+        start_date=start_date,
+        end_date=end_date,
+        mode=mode,
+        dataframe=dataframe,
+    )
+    return _build_multi_metric_comparison_chart_from_data(comparison)

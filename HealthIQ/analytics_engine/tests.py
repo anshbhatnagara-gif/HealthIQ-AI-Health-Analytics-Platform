@@ -1116,7 +1116,7 @@ class HealthInsightsTests(TestCase):
                 self.user,
                 start_date=self.today,
                 end_date=self.today,
-                period='year',
+                period='decade',
             )
         with self.assertRaises(ValidationError):
             get_user_health_insights(
@@ -1735,3 +1735,1182 @@ class HealthTrendsEngineTests(TestCase):
         self.assertEqual(trend['variability']['standard_deviation'], 2.0)
         self.assertIsNone(trend['variability']['coefficient_of_variation'])
         json.dumps(trend, allow_nan=False)
+
+
+class Phase72AFoundationsTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            email='phase72a-owner@example.test',
+            password='Phase72A-Test-Password-123!',
+        )
+        self.other_user = user_model.objects.create_user(
+            email='phase72a-other@example.test',
+            password='Phase72A-Test-Password-456!',
+        )
+        self.today = timezone.localdate()
+        self.tz = timezone.get_current_timezone()
+
+    def create_record(
+        self,
+        *,
+        user=None,
+        record_type=HealthRecord.RecordType.HEART_RATE,
+        day=None,
+        hour=10,
+        systolic=None,
+        diastolic=None,
+        measurement_value=Decimal('72'),
+        unit=HealthRecord.Unit.BPM,
+        notes='Synthetic private note',
+    ):
+        target_day = day or (self.today - timedelta(days=1))
+        recorded_at = timezone.make_aware(
+            datetime.combine(target_day, time(hour, 0)),
+            self.tz,
+        )
+        return HealthRecord.objects.create(
+            user=user or self.user,
+            record_type=record_type,
+            recorded_at=recorded_at,
+            systolic=systolic,
+            diastolic=diastolic,
+            measurement_value=measurement_value,
+            unit=unit,
+            notes=notes,
+        )
+
+    def test_descriptive_summary_extended_statistics_and_backward_compatibility(self):
+        from .services import compute_series_statistics
+
+        values = [60, 70, 80, 90, 100]
+        for offset, value in enumerate(values):
+            self.create_record(
+                day=self.today - timedelta(days=5 - offset),
+                measurement_value=Decimal(str(value)),
+            )
+        for offset, sys_val, dia_val in ((3, 110, 70), (2, 120, 80), (1, 130, 90)):
+            self.create_record(
+                record_type=HealthRecord.RecordType.BLOOD_PRESSURE,
+                day=self.today - timedelta(days=offset),
+                systolic=sys_val,
+                diastolic=dia_val,
+                measurement_value=None,
+                unit=HealthRecord.Unit.MMHG,
+            )
+
+        dataframe = get_user_records_dataframe(self.user)
+        summaries = {
+            (item['record_type'], item['unit']): item
+            for item in build_descriptive_summary(dataframe)
+        }
+        hr = summaries[(HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)]
+        self.assertEqual(hr['count'], 5)
+        self.assertEqual(hr['mean'], 80.0)
+        self.assertEqual(hr['median'], 80.0)
+        self.assertEqual(hr['min'], 60.0)
+        self.assertEqual(hr['max'], 100.0)
+        self.assertEqual(hr['range'], 40.0)
+        self.assertEqual(hr['p25'], 70.0)
+        self.assertEqual(hr['p75'], 90.0)
+        self.assertEqual(hr['p90'], 96.0)
+        self.assertEqual(hr['iqr'], 20.0)
+        self.assertAlmostEqual(hr['variance'], 250.0, places=6)
+        self.assertAlmostEqual(hr['std'], np.sqrt(250.0), places=6)
+        self.assertAlmostEqual(
+            hr['coefficient_of_variation'],
+            (np.sqrt(250.0) / 80.0) * 100.0,
+            places=6,
+        )
+
+        bp = summaries[(HealthRecord.RecordType.BLOOD_PRESSURE, HealthRecord.Unit.MMHG)]
+        self.assertEqual(bp['mean_systolic'], 120.0)
+        self.assertEqual(bp['median_systolic'], 120.0)
+        self.assertEqual(bp['range_systolic'], 20.0)
+        self.assertEqual(bp['p25_systolic'], 115.0)
+        self.assertEqual(bp['p75_systolic'], 125.0)
+        self.assertEqual(bp['p90_systolic'], 128.0)
+        self.assertEqual(bp['iqr_systolic'], 10.0)
+        self.assertAlmostEqual(bp['variance_systolic'], 100.0, places=6)
+        self.assertAlmostEqual(bp['std_systolic'], 10.0, places=6)
+        self.assertAlmostEqual(bp['std_diastolic'], 10.0, places=6)
+        self.assertAlmostEqual(
+            bp['coefficient_of_variation_diastolic'],
+            (10.0 / 80.0) * 100.0,
+            places=6,
+        )
+
+        # Direct helper handles NaN, infinity, empty, single-record, and zero-mean safely
+        self.assertEqual(compute_series_statistics(np.array([np.nan, np.inf]))['count'], 0)
+        single = compute_series_statistics(np.array([42.0]))
+        self.assertEqual(single['count'], 1)
+        self.assertEqual(single['iqr'], 0.0)
+        self.assertIsNone(single['std'])
+        self.assertIsNone(single['variance'])
+        self.assertIsNone(single['coefficient_of_variation'])
+
+        zero_mean = compute_series_statistics(np.array([-2.0, 0.0, 2.0, np.nan, -np.inf]))
+        self.assertEqual(zero_mean['count'], 3)
+        self.assertEqual(zero_mean['mean'], 0.0)
+        self.assertEqual(zero_mean['std'], 2.0)
+        self.assertEqual(zero_mean['variance'], 4.0)
+        self.assertIsNone(zero_mean['coefficient_of_variation'])
+
+    def test_supplied_dataframe_validation_isolation_and_zero_extra_queries(self):
+        from .services import filter_records_dataframe, validate_records_dataframe
+
+        in_day = self.today - timedelta(days=3)
+        out_day = self.today - timedelta(days=1)
+        self.create_record(day=in_day, measurement_value=Decimal('66'))
+        self.create_record(day=out_day, measurement_value=Decimal('88'))
+        self.create_record(
+            user=self.other_user,
+            day=in_day,
+            measurement_value=Decimal('199'),
+            notes='Other user secret',
+        )
+
+        with self.assertRaises(TypeError):
+            validate_records_dataframe([{'record_type': 'heart_rate'}])
+        with self.assertRaises(ValidationError):
+            validate_records_dataframe(pd.DataFrame(columns=['record_type']))
+        with self.assertRaises(ValidationError):
+            filter_records_dataframe(
+                pd.DataFrame(columns=DATAFRAME_COLUMNS),
+                start_date=out_day,
+                end_date=in_day,
+            )
+
+        shared_df = get_user_records_dataframe(self.user)
+        noisy_df = shared_df.copy()
+        noisy_df['notes'] = 'Must be stripped'
+        noisy_df['user_id'] = 999
+        cleaned = validate_records_dataframe(noisy_df)
+        self.assertEqual(tuple(cleaned.columns), DATAFRAME_COLUMNS)
+        self.assertNotIn('notes', cleaned.columns)
+        self.assertNotIn('user_id', cleaned.columns)
+
+        # Anonymous access still denied even when dataframe is supplied
+        with self.assertRaises(PermissionDenied):
+            get_heart_rate_analytics(AnonymousUser(), dataframe=shared_df)
+        with self.assertRaises(PermissionDenied):
+            build_heart_rate_chart(AnonymousUser(), dataframe=shared_df)
+        with self.assertRaises(PermissionDenied):
+            get_user_health_insights(AnonymousUser(), dataframe=shared_df)
+        with self.assertRaises(PermissionDenied):
+            get_user_health_trends(AnonymousUser(), dataframe=shared_df)
+
+        # Pre-fetched dataframe produces identical outputs with 0 additional SQL queries
+        expected_metric = get_heart_rate_analytics(
+            self.user, start_date=in_day, end_date=in_day,
+        )
+        expected_chart = build_heart_rate_chart(
+            self.user, start_date=in_day, end_date=in_day,
+        )
+        expected_insights = get_user_health_insights(
+            self.user, start_date=in_day, end_date=in_day, period='week',
+        )
+        expected_trends = get_user_health_trends(
+            self.user, start_date=in_day, end_date=in_day,
+        )
+
+        with self.assertNumQueries(0):
+            actual_metric = get_heart_rate_analytics(
+                self.user, start_date=in_day, end_date=in_day, dataframe=noisy_df,
+            )
+            actual_chart = build_heart_rate_chart(
+                self.user, start_date=in_day, end_date=in_day, dataframe=noisy_df,
+            )
+            actual_insights = get_user_health_insights(
+                self.user,
+                start_date=in_day,
+                end_date=in_day,
+                period='week',
+                dataframe=noisy_df,
+            )
+            actual_trends = get_user_health_trends(
+                self.user, start_date=in_day, end_date=in_day, dataframe=noisy_df,
+            )
+
+        self.assertEqual(actual_metric, expected_metric)
+        self.assertEqual(actual_chart, expected_chart)
+        self.assertEqual(actual_insights, expected_insights)
+        self.assertEqual(actual_trends, expected_trends)
+
+    def test_previous_period_percentage_change_and_zero_baseline_guard(self):
+        start_date = self.today - timedelta(days=3)
+        end_date = self.today - timedelta(days=2)
+
+        # Heart rate: previous avg 80 -> current avg 100 (+25.0%)
+        self.create_record(day=start_date - timedelta(days=1), measurement_value=Decimal('80'))
+        self.create_record(day=start_date, measurement_value=Decimal('100'))
+
+        # Temperature °C: previous avg 0.0 -> current avg 2.0 (percentage_change must be None)
+        self.create_record(
+            record_type=HealthRecord.RecordType.BODY_TEMPERATURE,
+            day=start_date - timedelta(days=1),
+            measurement_value=Decimal('0.00'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        self.create_record(
+            record_type=HealthRecord.RecordType.BODY_TEMPERATURE,
+            day=start_date,
+            measurement_value=Decimal('2.00'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+
+        # Glucose: only in current period (no previous -> change and percentage_change None)
+        self.create_record(
+            record_type=HealthRecord.RecordType.BLOOD_GLUCOSE,
+            day=start_date,
+            measurement_value=Decimal('110'),
+            unit=HealthRecord.Unit.MG_DL,
+        )
+
+        insights = get_user_health_insights(
+            self.user,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        by_key = {
+            (c['record_type'], c['unit']): c
+            for c in insights['comparisons']
+        }
+
+        hr_avg = by_key[(HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)]['statistic_rows'][0]
+        self.assertEqual(hr_avg['change'], 20.0)
+        self.assertEqual(hr_avg['percentage_change'], 25.0)
+
+        temp_avg = by_key[(HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.CELSIUS)]['statistic_rows'][0]
+        self.assertEqual(temp_avg['change'], 2.0)
+        self.assertIsNone(temp_avg['percentage_change'])
+
+        glucose_avg = by_key[(HealthRecord.RecordType.BLOOD_GLUCOSE, HealthRecord.Unit.MG_DL)]['statistic_rows'][0]
+        self.assertIsNone(glucose_avg['change'])
+        self.assertIsNone(glucose_avg['percentage_change'])
+
+    def test_chart_rolling_average_matches_trends_service_exactly(self):
+        for offset, value in ((4, 60), (3, 75), (2, 81), (1, 93)):
+            self.create_record(
+                day=self.today - timedelta(days=offset),
+                measurement_value=Decimal(str(value)),
+            )
+
+        dataframe = get_user_records_dataframe(self.user)
+        chart_payload = build_heart_rate_chart(self.user, dataframe=dataframe)
+        trends_payload = get_user_health_trends(self.user, dataframe=dataframe)
+
+        hr_trend = next(
+            metric for metric in trends_payload['metrics']
+            if metric['record_type'] == HealthRecord.RecordType.HEART_RATE
+        )
+        expected_rolling = [
+            pt['rolling_average'] for pt in hr_trend['components']['value']['rolling_average']
+        ]
+        overlay_trace = chart_payload['figures'][0]['figure']['data'][1]
+        self.assertEqual(overlay_trace['y'], expected_rolling)
+        self.assertIn('3-point avg', overlay_trace['name'])
+
+
+class Phase72BYearlyAndGuardrailsTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            email='phase72b-owner@example.test',
+            password='Phase72B-Test-Password-123!',
+        )
+        self.other_user = user_model.objects.create_user(
+            email='phase72b-other@example.test',
+            password='Phase72B-Test-Password-456!',
+        )
+        self.tz = timezone.get_current_timezone()
+
+    def create_record(
+        self,
+        record_type,
+        recorded_dt,
+        *,
+        user=None,
+        value=Decimal('72'),
+        systolic=120,
+        diastolic=80,
+        unit=None,
+        notes='Synthetic 7.2B note',
+    ):
+        units = {
+            HealthRecord.RecordType.BLOOD_PRESSURE: HealthRecord.Unit.MMHG,
+            HealthRecord.RecordType.HEART_RATE: HealthRecord.Unit.BPM,
+            HealthRecord.RecordType.BLOOD_GLUCOSE: HealthRecord.Unit.MG_DL,
+            HealthRecord.RecordType.BODY_TEMPERATURE: HealthRecord.Unit.CELSIUS,
+        }
+        fields = {
+            'user': user or self.user,
+            'record_type': record_type,
+            'recorded_at': recorded_dt,
+            'unit': unit or units[record_type],
+            'notes': notes,
+        }
+        if record_type == HealthRecord.RecordType.BLOOD_PRESSURE:
+            fields.update(systolic=systolic, diastolic=diastolic, measurement_value=None)
+        else:
+            fields.update(systolic=None, diastolic=None, measurement_value=value)
+        return HealthRecord.objects.create(**fields)
+
+    def local_dt(self, day, hour=12, minute=0):
+        return timezone.make_aware(datetime.combine(day, time(hour, minute)), self.tz)
+
+    def get_series(self, insights, record_type, unit):
+        return next(
+            item
+            for item in insights['series']
+            if item['record_type'] == record_type and item['unit'] == unit
+        )
+
+    def test_yearly_aggregation_partial_year_leap_day_and_unit_component_separation(self):
+        # Leap year 2024 (including Feb 29), Dec 31 -> Jan 1 transition into 2025, partial 2026
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.local_dt(date(2024, 2, 29)),
+            value=Decimal('60'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.local_dt(date(2024, 12, 31)),
+            value=Decimal('80'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.local_dt(date(2025, 1, 1)),
+            value=Decimal('100'),
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.local_dt(date(2026, 3, 15)),
+            value=Decimal('75'),
+        )
+        # Other user record must stay isolated
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.local_dt(date(2024, 6, 1)),
+            user=self.other_user,
+            value=Decimal('199'),
+        )
+        # BP systolic/diastolic separation
+        self.create_record(
+            HealthRecord.RecordType.BLOOD_PRESSURE,
+            self.local_dt(date(2024, 2, 29)),
+            systolic=120,
+            diastolic=80,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BLOOD_PRESSURE,
+            self.local_dt(date(2024, 10, 10)),
+            systolic=140,
+            diastolic=90,
+        )
+        # Temperature °C / °F separation
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            self.local_dt(date(2024, 5, 1)),
+            value=Decimal('36.6'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            self.local_dt(date(2025, 5, 1)),
+            value=Decimal('98.6'),
+            unit=HealthRecord.Unit.FAHRENHEIT,
+        )
+
+        # Partial year range in 2024 captures leap-year Feb 29 only
+        partial = get_user_health_insights(
+            self.user,
+            start_date=date(2024, 2, 1),
+            end_date=date(2024, 3, 1),
+            period='year',
+        )
+        partial_hr = self.get_series(partial, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertEqual([p['label'] for p in partial_hr['points']], ['2024'])
+        self.assertEqual(partial_hr['points'][0]['measurement_count'], 1)
+        self.assertEqual(partial_hr['points'][0]['statistics']['average'], 60.0)
+
+        # Multi-year default (5 calendar years ending 2026-06-01 -> 2022..2026)
+        shared_df = get_user_records_dataframe(self.user)
+        with self.assertNumQueries(0):
+            insights = get_user_health_insights(
+                self.user,
+                end_date=date(2026, 6, 1),
+                period='year',
+                dataframe=shared_df,
+            )
+        self.assertEqual(insights['period'], 'year')
+        self.assertEqual(insights['start_date'], '2022-01-01')
+
+        hr = self.get_series(insights, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertEqual([p['label'] for p in hr['points']], ['2022', '2023', '2024', '2025', '2026'])
+        self.assertEqual([p['measurement_count'] for p in hr['points']], [0, 0, 2, 1, 1])
+        self.assertEqual(hr['points'][2]['statistics']['average'], 70.0)
+        self.assertEqual(hr['points'][3]['statistics']['average'], 100.0)
+        self.assertEqual(hr['points'][4]['statistics']['average'], 75.0)
+        self.assertEqual(hr['points'][0]['statistic_rows'], [])
+        self.assertIsNone(hr['points'][0]['statistics']['average'])
+
+        bp = self.get_series(insights, HealthRecord.RecordType.BLOOD_PRESSURE, HealthRecord.Unit.MMHG)
+        self.assertEqual(bp['points'][2]['statistics']['average_systolic'], 130.0)
+        self.assertEqual(bp['points'][2]['statistics']['average_diastolic'], 85.0)
+
+        temp_c = self.get_series(insights, HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.CELSIUS)
+        temp_f = self.get_series(insights, HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.FAHRENHEIT)
+        self.assertEqual(temp_c['points'][2]['statistics']['average'], 36.6)
+        self.assertEqual(temp_c['points'][3]['measurement_count'], 0)
+        self.assertEqual(temp_f['points'][2]['measurement_count'], 0)
+        self.assertEqual(temp_f['points'][3]['statistics']['average'], 98.6)
+
+        # Phase 7.2A percentage_change compatibility preserved
+        self.assertIn('percentage_change', insights['comparisons'][0]['statistic_rows'][0])
+
+    def test_local_timezone_bucketing_near_utc_midnight(self):
+        from datetime import timezone as dt_timezone
+        from django.test import override_settings
+
+        # 2024-12-31T20:00:00Z is 2025-01-01T01:30:00+05:30 in Asia/Kolkata
+        utc_instant = datetime(2024, 12, 31, 20, 0, tzinfo=dt_timezone.utc)
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            utc_instant,
+            value=Decimal('71'),
+        )
+        with override_settings(TIME_ZONE='Asia/Kolkata'):
+            timezone.activate('Asia/Kolkata')
+            try:
+                insights = get_user_health_insights(
+                    self.user,
+                    start_date=date(2024, 1, 1),
+                    end_date=date(2025, 12, 31),
+                    period='year',
+                )
+            finally:
+                timezone.deactivate()
+
+        hr = self.get_series(insights, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertEqual([p['measurement_count'] for p in hr['points']], [0, 1])
+        self.assertEqual(hr['points'][1]['label'], '2025')
+
+    def test_bucket_guardrails_extreme_ranges_and_calendar_overflow(self):
+        from .services import MAX_INSIGHT_BUCKETS
+        from .services.insights import _estimate_bucket_count
+
+        # O(1) count matches exact limit boundary (525 allowed, 526 rejected)
+        start_525 = date(2016, 1, 4)
+        end_525 = start_525 + timedelta(weeks=MAX_INSIGHT_BUCKETS - 1)
+        self.assertEqual(_estimate_bucket_count(start_525, end_525, 'week'), MAX_INSIGHT_BUCKETS)
+        ok_insights = get_user_health_insights(
+            self.user,
+            start_date=start_525,
+            end_date=end_525,
+            period='week',
+        )
+        self.assertEqual(
+            len(self.get_series(ok_insights, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)['points']),
+            MAX_INSIGHT_BUCKETS,
+        )
+
+        # 526 weekly buckets rejected before DB query
+        with self.assertNumQueries(0):
+            with self.assertRaises(ValidationError):
+                get_user_health_insights(
+                    self.user,
+                    start_date=start_525,
+                    end_date=end_525 + timedelta(days=7),
+                    period='week',
+                )
+
+        # Extreme multi-century weekly range rejected immediately
+        with self.assertNumQueries(0):
+            with self.assertRaises(ValidationError):
+                get_user_health_insights(
+                    self.user,
+                    start_date=date(1000, 1, 1),
+                    end_date=date(3000, 12, 31),
+                    period='week',
+                )
+
+        # Year 9999 valid ranges do NOT overflow
+        for period, start_d, end_d, expected_label in (
+            ('year', date(9999, 1, 1), date(9999, 12, 31), '9999'),
+            ('month', date(9999, 12, 1), date(9999, 12, 31), 'December 9999'),
+            ('week', date(9999, 12, 27), date(9999, 12, 31), 'Week of 9999-12-27'),
+        ):
+            with self.subTest(period=period):
+                result = get_user_health_insights(
+                    self.user,
+                    start_date=start_d,
+                    end_date=end_d,
+                    period=period,
+                )
+                hr = self.get_series(result, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+                self.assertEqual([p['label'] for p in hr['points']], [expected_label])
+
+        # Early-year default window (year <= 4) raises ValidationError cleanly
+        with self.assertRaises(ValidationError):
+            get_user_health_insights(self.user, end_date=date(4, 6, 1), period='year')
+
+        # Empty dataset produces valid empty yearly points
+        empty = get_user_health_insights(
+            self.user,
+            start_date=date(2022, 1, 1),
+            end_date=date(2025, 12, 31),
+            period='year',
+        )
+        empty_hr = self.get_series(empty, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertFalse(empty_hr['has_measurements'])
+        self.assertEqual([p['measurement_count'] for p in empty_hr['points']], [0, 0, 0, 0])
+
+    def test_vectorized_grouping_matches_expected_weekly_and_monthly_results_without_mutation(self):
+        from .services.insights import _build_period_series, _localize_records
+
+        for day_val, hr_val in (
+            (date(2025, 1, 6), Decimal('60')),
+            (date(2025, 1, 10), Decimal('80')),
+            (date(2025, 1, 15), Decimal('100')),
+            (date(2025, 2, 3), Decimal('70')),
+        ):
+            self.create_record(
+                HealthRecord.RecordType.HEART_RATE,
+                self.local_dt(day_val),
+                value=hr_val,
+            )
+
+        localized = _localize_records(get_user_records_dataframe(self.user))
+        original = localized.copy(deep=True)
+
+        weekly = _build_period_series(localized, date(2025, 1, 6), date(2025, 2, 9), 'week')
+        monthly = _build_period_series(localized, date(2025, 1, 1), date(2025, 2, 28), 'month')
+        pd.testing.assert_frame_equal(localized, original)
+
+        weekly_hr = next(s for s in weekly if s['record_type'] == HealthRecord.RecordType.HEART_RATE)
+        self.assertEqual([p['measurement_count'] for p in weekly_hr['points']], [2, 1, 0, 0, 1])
+        self.assertEqual(weekly_hr['points'][0]['statistics']['average'], 70.0)
+        self.assertEqual(weekly_hr['points'][1]['statistics']['average'], 100.0)
+        self.assertEqual(weekly_hr['points'][4]['statistics']['average'], 70.0)
+
+        monthly_hr = next(s for s in monthly if s['record_type'] == HealthRecord.RecordType.HEART_RATE)
+        self.assertEqual([p['measurement_count'] for p in monthly_hr['points']], [3, 1])
+        self.assertEqual(monthly_hr['points'][0]['statistics']['average'], 80.0)
+        self.assertEqual(monthly_hr['points'][0]['statistics']['minimum'], 60.0)
+        self.assertEqual(monthly_hr['points'][0]['statistics']['maximum'], 100.0)
+        self.assertEqual(monthly_hr['points'][1]['statistics']['average'], 70.0)
+
+
+class Phase72CCustomPeriodComparisonTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            email='phase72c-owner@example.test',
+            password='Phase72C-Test-Password-123!',
+        )
+        self.other_user = user_model.objects.create_user(
+            email='phase72c-other@example.test',
+            password='Phase72C-Test-Password-456!',
+        )
+        self.tz = timezone.get_current_timezone()
+
+    def local_dt(self, day, hour=12, minute=0):
+        return timezone.make_aware(datetime.combine(day, time(hour, minute)), self.tz)
+
+    def create_record(
+        self,
+        record_type,
+        recorded_dt,
+        *,
+        user=None,
+        value=Decimal('72'),
+        systolic=120,
+        diastolic=80,
+        unit=None,
+        notes='Private 7.2C synthetic note',
+    ):
+        units = {
+            HealthRecord.RecordType.BLOOD_PRESSURE: HealthRecord.Unit.MMHG,
+            HealthRecord.RecordType.HEART_RATE: HealthRecord.Unit.BPM,
+            HealthRecord.RecordType.BLOOD_GLUCOSE: HealthRecord.Unit.MG_DL,
+            HealthRecord.RecordType.BODY_TEMPERATURE: HealthRecord.Unit.CELSIUS,
+        }
+        fields = {
+            'user': user or self.user,
+            'record_type': record_type,
+            'recorded_at': recorded_dt,
+            'unit': unit or units[record_type],
+            'notes': notes,
+        }
+        if record_type == HealthRecord.RecordType.BLOOD_PRESSURE:
+            fields.update(systolic=systolic, diastolic=diastolic, measurement_value=None)
+        else:
+            fields.update(systolic=None, diastolic=None, measurement_value=value)
+        return HealthRecord.objects.create(**fields)
+
+    def get_metric(self, comparison, record_type, unit):
+        return next(
+            m for m in comparison['metrics']
+            if m['record_type'] == record_type and m['unit'] == unit
+        )
+
+    def test_non_adjacent_unequal_periods_exact_stats_and_changes(self):
+        from .services import compare_date_ranges
+
+        # Period A (baseline): 5 days, HR = [60, 70, 80] -> mean=70, median=70, min=60, max=80, std=10, var=100, range=20, iqr=10, p25=65, p75=75, p90=78
+        a_start, a_end = date(2025, 1, 1), date(2025, 1, 5)
+        for day_val, hr_val in ((date(2025, 1, 1), 60), (date(2025, 1, 3), 70), (date(2025, 1, 5), 80)):
+            self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(day_val), value=Decimal(str(hr_val)))
+
+        # Period B (target): 10 days (unequal), HR = [90, 100, 110] -> mean=100 (+30, +42.8571%), glucose decreasing
+        b_start, b_end = date(2025, 2, 1), date(2025, 2, 10)
+        for day_val, hr_val in ((date(2025, 2, 1), 90), (date(2025, 2, 5), 100), (date(2025, 2, 10), 110)):
+            self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(day_val), value=Decimal(str(hr_val)))
+
+        # Negative change in Blood Glucose: Period A=120 -> Period B=90 (-30, -25.0%)
+        self.create_record(HealthRecord.RecordType.BLOOD_GLUCOSE, self.local_dt(date(2025, 1, 2)), value=Decimal('120'))
+        self.create_record(HealthRecord.RecordType.BLOOD_GLUCOSE, self.local_dt(date(2025, 2, 2)), value=Decimal('90'))
+
+        # BP systolic/diastolic separation & °C/°F separation
+        self.create_record(HealthRecord.RecordType.BLOOD_PRESSURE, self.local_dt(date(2025, 1, 2)), systolic=120, diastolic=80)
+        self.create_record(HealthRecord.RecordType.BLOOD_PRESSURE, self.local_dt(date(2025, 2, 2)), systolic=132, diastolic=76)
+        self.create_record(HealthRecord.RecordType.BODY_TEMPERATURE, self.local_dt(date(2025, 1, 2)), value=Decimal('36.5'), unit=HealthRecord.Unit.CELSIUS)
+        self.create_record(HealthRecord.RecordType.BODY_TEMPERATURE, self.local_dt(date(2025, 2, 2)), value=Decimal('98.6'), unit=HealthRecord.Unit.FAHRENHEIT)
+
+        result = compare_date_ranges(self.user, a_start, a_end, b_start, b_end)
+
+        self.assertEqual(result['baseline'], 'period_a')
+        self.assertEqual(result['target'], 'period_b')
+        self.assertEqual(result['period_a']['duration_days'], 5)
+        self.assertEqual(result['period_b']['duration_days'], 10)
+        self.assertFalse(result['overlap_detected'])
+        self.assertEqual(result['overlap_days'], 0)
+        self.assertIn('not medical advice', result['disclaimer'].casefold())
+
+        hr = self.get_metric(result, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        hr_comp = hr['components']['value']
+        self.assertEqual(hr['period_a_count'], 3)
+        self.assertEqual(hr['period_b_count'], 3)
+        self.assertEqual(hr['measurement_count_change'], 0)
+        self.assertEqual(hr_comp['period_a']['mean'], 70.0)
+        self.assertEqual(hr_comp['period_a']['median'], 70.0)
+        self.assertEqual(hr_comp['period_a']['min'], 60.0)
+        self.assertEqual(hr_comp['period_a']['max'], 80.0)
+        self.assertEqual(hr_comp['period_a']['std'], 10.0)
+        self.assertEqual(hr_comp['period_a']['variance'], 100.0)
+        self.assertEqual(hr_comp['period_a']['range'], 20.0)
+        self.assertEqual(hr_comp['period_a']['iqr'], 10.0)
+        self.assertEqual(hr_comp['period_a']['p25'], 65.0)
+        self.assertEqual(hr_comp['period_a']['p75'], 75.0)
+        self.assertEqual(hr_comp['period_a']['p90'], 78.0)
+        self.assertEqual(hr_comp['absolute_change']['mean'], 30.0)
+        self.assertAlmostEqual(hr_comp['percentage_change']['mean'], 42.8571, places=4)
+
+        glucose = self.get_metric(result, HealthRecord.RecordType.BLOOD_GLUCOSE, HealthRecord.Unit.MG_DL)
+        g_comp = glucose['components']['value']
+        self.assertEqual(g_comp['absolute_change']['mean'], -30.0)
+        self.assertEqual(g_comp['percentage_change']['mean'], -25.0)
+
+        bp = self.get_metric(result, HealthRecord.RecordType.BLOOD_PRESSURE, HealthRecord.Unit.MMHG)
+        self.assertEqual(bp['components']['systolic']['absolute_change']['mean'], 12.0)
+        self.assertEqual(bp['components']['systolic']['percentage_change']['mean'], 10.0)
+        self.assertEqual(bp['components']['diastolic']['absolute_change']['mean'], -4.0)
+        self.assertEqual(bp['components']['diastolic']['percentage_change']['mean'], -5.0)
+
+        temp_c = self.get_metric(result, HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.CELSIUS)
+        temp_f = self.get_metric(result, HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.FAHRENHEIT)
+        self.assertEqual(temp_c['period_a_count'], 1)
+        self.assertEqual(temp_c['period_b_count'], 0)
+        self.assertEqual(temp_f['period_a_count'], 0)
+        self.assertEqual(temp_f['period_b_count'], 1)
+
+    def test_adjacent_and_overlapping_periods(self):
+        from .services import compare_date_ranges
+
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(date(2025, 3, 1)), value=Decimal('60'))
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(date(2025, 3, 3)), value=Decimal('80'))
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(date(2025, 3, 5)), value=Decimal('100'))
+
+        # Adjacent: Mar 1-2 vs Mar 3-5 -> no overlap
+        adjacent = compare_date_ranges(
+            self.user,
+            date(2025, 3, 1),
+            date(2025, 3, 2),
+            date(2025, 3, 3),
+            date(2025, 3, 5),
+        )
+        self.assertFalse(adjacent['overlap_detected'])
+        self.assertEqual(adjacent['overlap_days'], 0)
+        adj_hr = self.get_metric(adjacent, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertEqual(adj_hr['components']['value']['period_a']['mean'], 60.0)
+        self.assertEqual(adj_hr['components']['value']['period_b']['mean'], 90.0)
+
+        # Partial overlap: Mar 1-3 vs Mar 3-5 -> overlap_days == 1
+        overlapping = compare_date_ranges(
+            self.user,
+            date(2025, 3, 1),
+            date(2025, 3, 3),
+            date(2025, 3, 3),
+            date(2025, 3, 5),
+        )
+        self.assertTrue(overlapping['overlap_detected'])
+        self.assertEqual(overlapping['overlap_days'], 1)
+
+    def test_validation_rejects_identical_reversed_and_non_calendar_ranges(self):
+        from .services import compare_date_ranges
+
+        with self.assertRaises(ValidationError):
+            compare_date_ranges(
+                self.user,
+                date(2025, 1, 1),
+                date(2025, 1, 5),
+                date(2025, 1, 1),
+                date(2025, 1, 5),
+            )
+        with self.assertRaises(ValidationError):
+            compare_date_ranges(
+                self.user,
+                date(2025, 1, 5),
+                date(2025, 1, 1),
+                date(2025, 2, 1),
+                date(2025, 2, 5),
+            )
+        with self.assertRaises(ValidationError):
+            compare_date_ranges(
+                self.user,
+                date(2025, 1, 1),
+                date(2025, 1, 5),
+                date(2025, 2, 5),
+                date(2025, 2, 1),
+            )
+        with self.assertRaises(ValidationError):
+            compare_date_ranges(
+                self.user,
+                self.local_dt(date(2025, 1, 1)),
+                date(2025, 1, 5),
+                date(2025, 2, 1),
+                date(2025, 2, 5),
+            )
+
+    def test_zero_baseline_and_empty_periods(self):
+        from .services import compare_date_ranges
+
+        # Both periods completely empty
+        both_empty = compare_date_ranges(
+            self.user,
+            date(2025, 4, 1),
+            date(2025, 4, 5),
+            date(2025, 5, 1),
+            date(2025, 5, 5),
+        )
+        empty_hr = self.get_metric(both_empty, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertEqual(empty_hr['period_a_count'], 0)
+        self.assertEqual(empty_hr['period_b_count'], 0)
+        self.assertIsNone(empty_hr['components']['value']['absolute_change']['mean'])
+        self.assertIsNone(empty_hr['components']['value']['percentage_change']['mean'])
+
+        # Zero baseline in Period A (0.00 °C -> 2.00 °C): absolute_change=2.0, percentage_change=None
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            self.local_dt(date(2025, 4, 2)),
+            value=Decimal('0.00'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        self.create_record(
+            HealthRecord.RecordType.BODY_TEMPERATURE,
+            self.local_dt(date(2025, 5, 2)),
+            value=Decimal('2.00'),
+            unit=HealthRecord.Unit.CELSIUS,
+        )
+        # Empty Period A only for Heart Rate
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            self.local_dt(date(2025, 5, 2)),
+            value=Decimal('75'),
+        )
+
+        res = compare_date_ranges(
+            self.user,
+            date(2025, 4, 1),
+            date(2025, 4, 5),
+            date(2025, 5, 1),
+            date(2025, 5, 5),
+        )
+        temp_c = self.get_metric(res, HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.CELSIUS)
+        self.assertEqual(temp_c['components']['value']['absolute_change']['mean'], 2.0)
+        self.assertIsNone(temp_c['components']['value']['percentage_change']['mean'])
+
+        hr_only_b = self.get_metric(res, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertEqual(hr_only_b['period_a_count'], 0)
+        self.assertEqual(hr_only_b['period_b_count'], 1)
+        self.assertEqual(hr_only_b['measurement_count_change'], 1)
+        self.assertIsNone(hr_only_b['components']['value']['absolute_change']['mean'])
+        self.assertIsNone(hr_only_b['components']['value']['percentage_change']['mean'])
+
+    def test_timezone_local_boundaries_isolation_privacy_immutability_and_zero_queries(self):
+        from datetime import timezone as dt_timezone
+        from django.test import override_settings
+        from .services import compare_date_ranges
+
+        # 2025-05-31T20:00:00Z == 2025-06-01T01:30:00+05:30 in Asia/Kolkata
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            datetime(2025, 5, 31, 20, 0, tzinfo=dt_timezone.utc),
+            value=Decimal('84'),
+            notes='Owner private note',
+        )
+        self.create_record(
+            HealthRecord.RecordType.HEART_RATE,
+            datetime(2025, 6, 1, 10, 0, tzinfo=dt_timezone.utc),
+            user=self.other_user,
+            value=Decimal('195'),
+            notes='Other user private note',
+        )
+
+        with override_settings(TIME_ZONE='Asia/Kolkata'):
+            timezone.activate('Asia/Kolkata')
+            try:
+                tz_res = compare_date_ranges(
+                    self.user,
+                    date(2025, 5, 1),
+                    date(2025, 5, 31),
+                    date(2025, 6, 1),
+                    date(2025, 6, 30),
+                )
+            finally:
+                timezone.deactivate()
+
+        tz_hr = self.get_metric(tz_res, HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)
+        self.assertEqual(tz_hr['period_a_count'], 0)
+        self.assertEqual(tz_hr['period_b_count'], 1)
+        self.assertEqual(tz_hr['components']['value']['period_b']['mean'], 84.0)
+
+        with self.assertRaises(PermissionDenied):
+            compare_date_ranges(
+                AnonymousUser(),
+                date(2025, 5, 1),
+                date(2025, 5, 31),
+                date(2025, 6, 1),
+                date(2025, 6, 30),
+            )
+
+        # Supplied DataFrame with extra private columns: 0 SQL queries, no mutation, no leakage
+        shared_df = get_user_records_dataframe(self.user)
+        noisy_df = shared_df.copy(deep=True)
+        noisy_df['notes'] = 'Must not leak'
+        noisy_df['user_id'] = 12345
+        snapshot = noisy_df.copy(deep=True)
+
+        with self.assertNumQueries(0):
+            df_res = compare_date_ranges(
+                self.user,
+                date(2025, 5, 1),
+                date(2025, 5, 31),
+                date(2025, 6, 1),
+                date(2025, 6, 30),
+                dataframe=noisy_df,
+            )
+
+        pd.testing.assert_frame_equal(noisy_df, snapshot)
+        serialized = json.dumps(df_res, allow_nan=False)
+        self.assertNotIn('Owner private note', serialized)
+        self.assertNotIn('Other user private note', serialized)
+        self.assertNotIn('Must not leak', serialized)
+        self.assertNotIn('user_id', serialized)
+        self.assertNotIn('record_id', serialized)
+        self.assertNotIn(self.user.email, serialized)
+        self.assertNotIn(self.other_user.email, serialized)
+
+    def test_build_period_comparison_chart_grouped_bars_and_json_safety(self):
+        from .services import build_period_comparison_chart
+
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(date(2025, 1, 2)), value=Decimal('64'))
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(date(2025, 2, 2)), value=Decimal('76'))
+        self.create_record(HealthRecord.RecordType.BLOOD_PRESSURE, self.local_dt(date(2025, 1, 2)), systolic=120, diastolic=80)
+        self.create_record(HealthRecord.RecordType.BODY_TEMPERATURE, self.local_dt(date(2025, 1, 2)), value=Decimal('36.6'), unit=HealthRecord.Unit.CELSIUS)
+        self.create_record(HealthRecord.RecordType.BODY_TEMPERATURE, self.local_dt(date(2025, 2, 2)), value=Decimal('98.6'), unit=HealthRecord.Unit.FAHRENHEIT)
+
+        shared_df = get_user_records_dataframe(self.user)
+        with self.assertNumQueries(0):
+            payload = build_period_comparison_chart(
+                self.user,
+                date(2025, 1, 1),
+                date(2025, 1, 5),
+                date(2025, 2, 1),
+                date(2025, 2, 5),
+                dataframe=shared_df,
+            )
+
+        serialized = json.dumps(payload, allow_nan=False)
+        self.assertNotIn('NaN', serialized)
+        self.assertNotIn('Infinity', serialized)
+
+        # 4 separate figures: BP (mmHg), HR (BPM), Temp (°C), Temp (°F) — Glucose skipped since empty in both
+        self.assertEqual(len(payload['figures']), 4)
+        by_key = {(f['record_type'], f['unit']): f for f in payload['figures']}
+        self.assertIn((HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.CELSIUS), by_key)
+        self.assertIn((HealthRecord.RecordType.BODY_TEMPERATURE, HealthRecord.Unit.FAHRENHEIT), by_key)
+
+        hr_fig = by_key[(HealthRecord.RecordType.HEART_RATE, HealthRecord.Unit.BPM)]['figure']
+        self.assertEqual(hr_fig['layout']['barmode'], 'group')
+        self.assertEqual(hr_fig['layout']['xaxis']['type'], 'category')
+        self.assertEqual(len(hr_fig['data']), 2)
+        self.assertIn('Period A', hr_fig['data'][0]['name'])
+        self.assertIn('Period B', hr_fig['data'][1]['name'])
+        self.assertEqual(hr_fig['data'][0]['y'], [64.0, 64.0, 64.0, 64.0])
+        self.assertEqual(hr_fig['data'][1]['y'], [76.0, 76.0, 76.0, 76.0])
+
+        # BP keeps systolic & diastolic separate, and handles missing Period B cleanly with None
+        bp_fig = by_key[(HealthRecord.RecordType.BLOOD_PRESSURE, HealthRecord.Unit.MMHG)]['figure']
+        self.assertEqual(len(bp_fig['data'][0]['x']), 8)
+        self.assertEqual(bp_fig['data'][0]['y'][:4], [120.0, 120.0, 120.0, 120.0])
+        self.assertEqual(bp_fig['data'][0]['y'][4:], [80.0, 80.0, 80.0, 80.0])
+        self.assertEqual(bp_fig['data'][1]['y'], [None] * 8)
+
+
+class Phase72DMultiMetricComparisonTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            email='phase72d-owner@example.test',
+            password='Phase72D-Test-Password-123!',
+        )
+        self.other_user = user_model.objects.create_user(
+            email='phase72d-other@example.test',
+            password='Phase72D-Test-Password-456!',
+        )
+        self.tz = timezone.get_current_timezone()
+
+    def local_dt(self, day, hour=10, minute=0):
+        return timezone.make_aware(datetime.combine(day, time(hour, minute)), self.tz)
+
+    def create_record(
+        self,
+        record_type,
+        recorded_dt,
+        *,
+        user=None,
+        value=Decimal('72'),
+        systolic=120,
+        diastolic=80,
+        unit=None,
+        notes='Private 7.2D synthetic note',
+    ):
+        units = {
+            HealthRecord.RecordType.BLOOD_PRESSURE: HealthRecord.Unit.MMHG,
+            HealthRecord.RecordType.HEART_RATE: HealthRecord.Unit.BPM,
+            HealthRecord.RecordType.BLOOD_GLUCOSE: HealthRecord.Unit.MG_DL,
+            HealthRecord.RecordType.BODY_TEMPERATURE: HealthRecord.Unit.CELSIUS,
+        }
+        fields = {
+            'user': user or self.user,
+            'record_type': record_type,
+            'recorded_at': recorded_dt,
+            'unit': unit or units[record_type],
+            'notes': notes,
+        }
+        if record_type == HealthRecord.RecordType.BLOOD_PRESSURE:
+            fields.update(systolic=systolic, diastolic=diastolic, measurement_value=None)
+        else:
+            fields.update(systolic=None, diastolic=None, measurement_value=value)
+        return HealthRecord.objects.create(**fields)
+
+    def test_all_six_supported_series_keys_and_separation(self):
+        from .services import METRIC_SERIES_SPECS, compare_multiple_metrics
+
+        d1 = date(2025, 1, 1)
+        d2 = date(2025, 1, 2)
+        for day_val, sys_v, dia_v in ((d1, 120, 80), (d2, 130, 86)):
+            self.create_record(HealthRecord.RecordType.BLOOD_PRESSURE, self.local_dt(day_val), systolic=sys_v, diastolic=dia_v)
+        for day_val, val in ((d1, 60), (d2, 80)):
+            self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(day_val), value=Decimal(str(val)))
+        for day_val, val in ((d1, 90), (d2, 110)):
+            self.create_record(HealthRecord.RecordType.BLOOD_GLUCOSE, self.local_dt(day_val), value=Decimal(str(val)))
+        for day_val, val in ((d1, '36.5'), (d2, '37.5')):
+            self.create_record(HealthRecord.RecordType.BODY_TEMPERATURE, self.local_dt(day_val), value=Decimal(val), unit=HealthRecord.Unit.CELSIUS)
+        for day_val, val in ((d1, '98.0'), (d2, '100.0')):
+            self.create_record(HealthRecord.RecordType.BODY_TEMPERATURE, self.local_dt(day_val), value=Decimal(val), unit=HealthRecord.Unit.FAHRENHEIT)
+
+        all_keys = list(METRIC_SERIES_SPECS.keys())
+        self.assertEqual(len(all_keys), 6)
+
+        result = compare_multiple_metrics(
+            self.user,
+            all_keys,
+            mode='normalized',
+        )
+        self.assertEqual(result['axis_strategy'], 'normalized')
+        self.assertEqual(result['distinct_units'], ['mmHg', 'BPM', 'mg/dL', '°C', '°F'])
+        self.assertEqual(result['daily_co_occurrence_count'], 2)
+        self.assertEqual(result['daily_co_occurrence_dates'], ['2025-01-01', '2025-01-02'])
+
+        by_key = {s['key']: s for s in result['series']}
+        self.assertEqual(by_key['blood_pressure:systolic']['points'][0]['raw_value'], 120.0)
+        self.assertEqual(by_key['blood_pressure:diastolic']['points'][0]['raw_value'], 80.0)
+        self.assertEqual(by_key['body_temperature:value:c']['unit'], '°C')
+        self.assertEqual(by_key['body_temperature:value:c']['points'][0]['raw_value'], 36.5)
+        self.assertEqual(by_key['body_temperature:value:f']['unit'], '°F')
+        self.assertEqual(by_key['body_temperature:value:f']['points'][0]['raw_value'], 98.0)
+
+    def test_invalid_series_keys_and_modes_rejected(self):
+        from .services import compare_multiple_metrics
+
+        with self.assertRaises(ValidationError):
+            compare_multiple_metrics(self.user, [])
+        with self.assertRaises(ValidationError):
+            compare_multiple_metrics(self.user, 'heart_rate:value')
+        with self.assertRaises(ValidationError):
+            compare_multiple_metrics(self.user, ['unknown:metric'])
+        with self.assertRaises(ValidationError):
+            compare_multiple_metrics(self.user, ['heart_rate:value'], mode='invalid_mode')
+
+    def test_same_unit_single_axis_and_two_unit_dual_axis_and_three_unit_rejected(self):
+        from .services import build_multi_metric_comparison_chart, compare_multiple_metrics
+
+        d1 = date(2025, 2, 1)
+        d2 = date(2025, 2, 2)
+        self.create_record(HealthRecord.RecordType.BLOOD_PRESSURE, self.local_dt(d1), systolic=120, diastolic=80)
+        self.create_record(HealthRecord.RecordType.BLOOD_PRESSURE, self.local_dt(d2), systolic=126, diastolic=82)
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(d1), value=Decimal('70'))
+        self.create_record(HealthRecord.RecordType.BLOOD_GLUCOSE, self.local_dt(d1), value=Decimal('100'))
+
+        # Same unit (BP systolic + diastolic -> single_axis, no yaxis2)
+        same_unit_chart = build_multi_metric_comparison_chart(
+            self.user,
+            ['blood_pressure:systolic', 'blood_pressure:diastolic'],
+            mode='dual_axis',
+        )
+        self.assertEqual(same_unit_chart['axis_strategy'], 'single_axis')
+        self.assertNotIn('yaxis2', same_unit_chart['figure']['layout'])
+        self.assertEqual(same_unit_chart['figure']['layout']['yaxis']['title']['text'], 'Value (mmHg)')
+
+        # Two distinct units -> dual_axis with yaxis2
+        dual_chart = build_multi_metric_comparison_chart(
+            self.user,
+            ['heart_rate:value', 'blood_glucose:value'],
+            mode='dual_axis',
+        )
+        self.assertEqual(dual_chart['axis_strategy'], 'dual_axis')
+        self.assertIn('yaxis2', dual_chart['figure']['layout'])
+        self.assertEqual(dual_chart['figure']['layout']['yaxis']['title']['text'], 'Value (BPM)')
+        self.assertEqual(dual_chart['figure']['layout']['yaxis2']['title']['text'], 'Value (mg/dL)')
+        self.assertEqual(dual_chart['figure']['data'][1]['yaxis'], 'y2')
+        self.assertEqual(dual_chart['figure']['data'][0]['customdata'], [[70.0, 'BPM']])
+        self.assertEqual(dual_chart['figure']['data'][1]['customdata'], [[100.0, 'mg/dL']])
+
+        # Three distinct units in dual_axis mode -> ValidationError
+        with self.assertRaises(ValidationError):
+            compare_multiple_metrics(
+                self.user,
+                ['heart_rate:value', 'blood_glucose:value', 'blood_pressure:systolic'],
+                mode='dual_axis',
+            )
+
+    def test_z_score_calculation_zero_variance_insufficient_data_and_missing(self):
+        from .services import build_multi_metric_comparison_chart, compare_multiple_metrics
+
+        # Heart rate: [60, 70, 80] -> mean=70, std=10 (ddof=1) -> z=[-1.0, 0.0, 1.0]
+        for day_val, val in ((date(2025, 3, 1), 60), (date(2025, 3, 2), 70), (date(2025, 3, 3), 80)):
+            self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(day_val), value=Decimal(str(val)))
+
+        # Glucose: constant [100, 100] -> zero_variance
+        for day_val in (date(2025, 3, 1), date(2025, 3, 2)):
+            self.create_record(HealthRecord.RecordType.BLOOD_GLUCOSE, self.local_dt(day_val), value=Decimal('100'))
+
+        # Temperature °C: 1 point -> insufficient_data
+        self.create_record(HealthRecord.RecordType.BODY_TEMPERATURE, self.local_dt(date(2025, 3, 1)), value=Decimal('36.6'), unit=HealthRecord.Unit.CELSIUS)
+
+        # Temperature °F: 0 points -> insufficient_data
+        chart_payload = build_multi_metric_comparison_chart(
+            self.user,
+            ['heart_rate:value', 'blood_glucose:value', 'body_temperature:value:c', 'body_temperature:value:f'],
+            mode='normalized',
+        )
+        serialized = json.dumps(chart_payload, allow_nan=False)
+        self.assertNotIn('NaN', serialized)
+        self.assertNotIn('Infinity', serialized)
+
+        self.assertIn('z-score', chart_payload['figure']['layout']['yaxis']['title']['text'].casefold())
+        self.assertEqual(len(chart_payload['figure']['data']), 1)
+        hr_trace = chart_payload['figure']['data'][0]
+        self.assertEqual(hr_trace['y'], [-1.0, 0.0, 1.0])
+        self.assertEqual(
+            hr_trace['customdata'],
+            [[60.0, 'BPM'], [70.0, 'BPM'], [80.0, 'BPM']],
+        )
+
+        skipped_by_key = {item['key']: item['reason'] for item in chart_payload['skipped_series']}
+        self.assertEqual(
+            skipped_by_key,
+            {
+                'blood_glucose:value': 'zero_variance',
+                'body_temperature:value:c': 'insufficient_data',
+                'body_temperature:value:f': 'insufficient_data',
+            },
+        )
+        self.assertEqual(chart_payload['daily_co_occurrence_count'], 0)
+
+        # Non-finite values in supplied dataframe are safely ignored
+        df = get_user_records_dataframe(self.user)
+        nan_row = pd.DataFrame(
+            [{
+                'record_id': 999,
+                'record_type': HealthRecord.RecordType.HEART_RATE,
+                'recorded_at': pd.Timestamp(self.local_dt(date(2025, 3, 4))),
+                'systolic': None,
+                'diastolic': None,
+                'measurement_value': np.nan,
+                'unit': HealthRecord.Unit.BPM,
+            }],
+            columns=DATAFRAME_COLUMNS,
+        )
+        with_nan = pd.concat([df, nan_row], ignore_index=True)
+        res = compare_multiple_metrics(self.user, ['heart_rate:value'], mode='normalized', dataframe=with_nan)
+        self.assertEqual(res['series'][0]['measurement_count'], 3)
+
+    def test_anonymous_isolation_zero_queries_immutability_and_privacy(self):
+        from .services import build_multi_metric_comparison_chart, compare_multiple_metrics
+
+        d1 = date(2025, 4, 1)
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(d1), value=Decimal('68'), notes='Owner private note')
+        self.create_record(HealthRecord.RecordType.HEART_RATE, self.local_dt(d1), user=self.other_user, value=Decimal('199'), notes='Other private note')
+
+        with self.assertRaises(PermissionDenied):
+            compare_multiple_metrics(AnonymousUser(), ['heart_rate:value'])
+        with self.assertRaises(PermissionDenied):
+            build_multi_metric_comparison_chart(AnonymousUser(), ['heart_rate:value'])
+
+        shared_df = get_user_records_dataframe(self.user)
+        noisy_df = shared_df.copy(deep=True)
+        noisy_df['notes'] = 'Must not leak'
+        noisy_df['user_id'] = 99999
+        snapshot = noisy_df.copy(deep=True)
+
+        with self.assertNumQueries(0):
+            res = compare_multiple_metrics(
+                self.user,
+                ['heart_rate:value'],
+                mode='dual_axis',
+                dataframe=noisy_df,
+            )
+            chart = build_multi_metric_comparison_chart(
+                self.user,
+                ['heart_rate:value'],
+                mode='dual_axis',
+                dataframe=noisy_df,
+            )
+
+        pd.testing.assert_frame_equal(noisy_df, snapshot)
+        self.assertEqual(res['series'][0]['measurement_count'], 1)
+        self.assertEqual(res['series'][0]['points'][0]['raw_value'], 68.0)
+
+        for payload in (res, chart):
+            serialized = json.dumps(payload, allow_nan=False)
+            self.assertNotIn('Owner private note', serialized)
+            self.assertNotIn('Other private note', serialized)
+            self.assertNotIn('Must not leak', serialized)
+            self.assertNotIn('user_id', serialized)
+            self.assertNotIn('record_id', serialized)
+            self.assertNotIn(self.user.email, serialized)
+            self.assertNotIn(self.other_user.email, serialized)

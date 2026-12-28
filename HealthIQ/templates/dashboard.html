@@ -70,23 +70,93 @@
             <div>
                 <p class="eyebrow">Personal analytics</p>
                 <h2 id="analytics-filter-title">Measurement trends</h2>
-                <p>Filter your measurement summaries by date.</p>
+                <p>Filter your measurement summaries by date or expand advanced comparisons.</p>
+                <div class="analytics-presets" aria-label="Quick date presets">
+                    {% for preset in date_presets %}
+                        <a
+                            class="preset-link"
+                            href="{% url 'accounts:dashboard' %}?period={{ preset.period }}&amp;start_date={{ preset.start_date }}&amp;end_date={{ preset.end_date }}"
+                        >{{ preset.label }}</a>
+                    {% endfor %}
+                </div>
             </div>
             <form method="get" action="{% url 'accounts:dashboard' %}" class="analytics-filter-form">
                 {% if date_range_form.non_field_errors %}
-                    <div class="form-errors" role="alert">
+                    <div class="form-errors form-errors-full" role="alert">
                         {% for error in date_range_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
                     </div>
                 {% endif %}
-                {% for field in date_range_form %}
-                    <div class="form-group">
-                        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-                        {{ field }}
-                        {% for error in field.errors %}
-                            <p class="field-error" role="alert">{{ error }}</p>
-                        {% endfor %}
+                <div class="form-group">
+                    <label for="{{ date_range_form.period.id_for_label }}">{{ date_range_form.period.label }}</label>
+                    {{ date_range_form.period }}
+                    {% for error in date_range_form.period.errors %}
+                        <p class="field-error" role="alert">{{ error }}</p>
+                    {% endfor %}
+                </div>
+                <div class="form-group">
+                    <label for="{{ date_range_form.start_date.id_for_label }}">{{ date_range_form.start_date.label }}</label>
+                    {{ date_range_form.start_date }}
+                    {% for error in date_range_form.start_date.errors %}
+                        <p class="field-error" role="alert">{{ error }}</p>
+                    {% endfor %}
+                </div>
+                <div class="form-group">
+                    <label for="{{ date_range_form.end_date.id_for_label }}">{{ date_range_form.end_date.label }}</label>
+                    {{ date_range_form.end_date }}
+                    {% for error in date_range_form.end_date.errors %}
+                        <p class="field-error" role="alert">{{ error }}</p>
+                    {% endfor %}
+                </div>
+
+                <details class="advanced-analytics-panel"{% if advanced_panel_open %} open{% endif %}>
+                    <summary>Advanced Analytics: Period &amp; Multi-Metric Comparison</summary>
+                    <div class="advanced-controls-grid">
+                        <fieldset class="advanced-fieldset">
+                            <legend>Period A (baseline) vs. Period B (target)</legend>
+                            <div class="advanced-date-grid">
+                                <div class="form-group">
+                                    <label for="{{ date_range_form.compare_a_start.id_for_label }}">{{ date_range_form.compare_a_start.label }}</label>
+                                    {{ date_range_form.compare_a_start }}
+                                    {% for error in date_range_form.compare_a_start.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                                </div>
+                                <div class="form-group">
+                                    <label for="{{ date_range_form.compare_a_end.id_for_label }}">{{ date_range_form.compare_a_end.label }}</label>
+                                    {{ date_range_form.compare_a_end }}
+                                    {% for error in date_range_form.compare_a_end.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                                </div>
+                                <div class="form-group">
+                                    <label for="{{ date_range_form.compare_b_start.id_for_label }}">{{ date_range_form.compare_b_start.label }}</label>
+                                    {{ date_range_form.compare_b_start }}
+                                    {% for error in date_range_form.compare_b_start.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                                </div>
+                                <div class="form-group">
+                                    <label for="{{ date_range_form.compare_b_end.id_for_label }}">{{ date_range_form.compare_b_end.label }}</label>
+                                    {{ date_range_form.compare_b_end }}
+                                    {% for error in date_range_form.compare_b_end.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                                </div>
+                            </div>
+                        </fieldset>
+
+                        <fieldset class="advanced-fieldset">
+                            <legend>Multi-metric comparison</legend>
+                            <div class="form-group">
+                                <label for="{{ date_range_form.compare_mode.id_for_label }}">{{ date_range_form.compare_mode.label }}</label>
+                                {{ date_range_form.compare_mode }}
+                                {% for error in date_range_form.compare_mode.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                            </div>
+                            <div class="metric-checkbox-grid" role="group" aria-label="{{ date_range_form.compare_metrics.label }}">
+                                {% for checkbox in date_range_form.compare_metrics %}
+                                    <label class="metric-checkbox-label">
+                                        {{ checkbox.tag }}
+                                        <span>{{ checkbox.choice_label }}</span>
+                                    </label>
+                                {% endfor %}
+                            </div>
+                            {% for error in date_range_form.compare_metrics.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                        </fieldset>
                     </div>
-                {% endfor %}
+                </details>
+
                 <div class="analytics-filter-actions">
                     <button class="primary-button compact-button" type="submit">Apply dates</button>
                     <a class="secondary-button" href="{% url 'accounts:dashboard' %}">Clear</a>
@@ -170,6 +240,147 @@
                 </div>
             </section>
 
+            {% if period_comparison %}
+                <section class="insights-section" aria-labelledby="period-comparison-title">
+                    <header class="insights-header">
+                        <div>
+                            <p class="eyebrow">Custom period comparison</p>
+                            <h2 id="period-comparison-title">Period A vs. Period B</h2>
+                            <p>
+                                Baseline Period A: <strong>{{ period_comparison.period_a.label }}</strong> ({{ period_comparison.period_a.duration_days }} day{% if period_comparison.period_a.duration_days != 1 %}s{% endif %}) ·
+                                Target Period B: <strong>{{ period_comparison.period_b.label }}</strong> ({{ period_comparison.period_b.duration_days }} day{% if period_comparison.period_b.duration_days != 1 %}s{% endif %}).
+                            </p>
+                            <p class="insight-help">{{ period_comparison.disclaimer }}</p>
+                            {% if period_comparison.overlap_detected %}
+                                <p class="comparison-warning" role="status">
+                                    Note: Period A and Period B overlap by {{ period_comparison.overlap_days }} day{% if period_comparison.overlap_days != 1 %}s{% endif %}. Overlapping records appear in both summaries.
+                                </p>
+                            {% endif %}
+                        </div>
+                    </header>
+
+                    <div class="comparison-cards-grid">
+                        {% for metric in period_comparison.metrics %}
+                            <article class="insight-card">
+                                <h3>{{ metric.label }} ({{ metric.unit }})</h3>
+                                <p class="comparison-meta-row">
+                                    Period A: <strong>{{ metric.period_a_count }}</strong> measurement{% if metric.period_a_count != 1 %}s{% endif %} ·
+                                    Period B: <strong>{{ metric.period_b_count }}</strong> measurement{% if metric.period_b_count != 1 %}s{% endif %} ·
+                                    Count change: <strong>{{ metric.measurement_count_change }}</strong>
+                                </p>
+                                {% if metric.period_a_count or metric.period_b_count %}
+                                    {% for comp_key, comp in metric.components.items %}
+                                        {% if metric.record_type == 'blood_pressure' %}
+                                            <h4 class="comparison-subhead">{{ comp.label }}</h4>
+                                        {% endif %}
+                                        <div class="comparison-table-wrapper">
+                                            <table class="comparison-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Statistic</th>
+                                                        <th>Period A</th>
+                                                        <th>Period B</th>
+                                                        <th>Abs. change</th>
+                                                        <th>% change</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {% for row in comp.rows %}
+                                                        <tr>
+                                                            <td>{{ row.label }}</td>
+                                                            <td>{% if row.period_a != None %}{{ row.period_a|floatformat:2 }} {{ metric.unit }}{% else %}—{% endif %}</td>
+                                                            <td>{% if row.period_b != None %}{{ row.period_b|floatformat:2 }} {{ metric.unit }}{% else %}—{% endif %}</td>
+                                                            <td>{% if row.absolute_change != None %}{{ row.absolute_change|floatformat:2 }} {{ metric.unit }}{% else %}—{% endif %}</td>
+                                                            <td>{% if row.percentage_change != None %}{{ row.percentage_change|floatformat:2 }}%{% else %}Unavailable{% endif %}</td>
+                                                        </tr>
+                                                    {% endfor %}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    {% endfor %}
+                                {% else %}
+                                    <p class="insight-empty">No measurements recorded in either Period A or Period B.</p>
+                                {% endif %}
+                            </article>
+                        {% endfor %}
+                    </div>
+
+                    {% if period_comparison_plots %}
+                        <div class="analytics-grid">
+                            {% for plot in period_comparison_plots %}
+                                <article class="analytics-card">
+                                    <header class="analytics-card-header">
+                                        <div>
+                                            <h3>{{ plot.label }} ({{ plot.unit }})</h3>
+                                        </div>
+                                    </header>
+                                    {{ plot.payload|json_script:plot.data_id }}
+                                    <div
+                                        class="analytics-plot"
+                                        id="{{ plot.chart_id }}"
+                                        data-chart-data-id="{{ plot.data_id }}"
+                                        role="img"
+                                        aria-label="{{ plot.label }} Period A versus Period B comparison chart in {{ plot.unit }}"
+                                    ></div>
+                                </article>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                </section>
+            {% endif %}
+
+            {% if multi_metric_comparison %}
+                <section class="insights-section" aria-labelledby="multi-metric-title">
+                    <header class="insights-header">
+                        <div>
+                            <p class="eyebrow">Multi-metric comparison</p>
+                            <h2 id="multi-metric-title">Selected metrics overlay</h2>
+                            <p>
+                                Strategy:
+                                <strong>
+                                    {% if multi_metric_comparison.axis_strategy == 'normalized' %}
+                                        Normalized (z-score)
+                                    {% elif multi_metric_comparison.axis_strategy == 'dual_axis' %}
+                                        Dual axis ({{ multi_metric_comparison.distinct_units|join:" vs. " }})
+                                    {% else %}
+                                        Single shared axis ({{ multi_metric_comparison.distinct_units|join:", " }})
+                                    {% endif %}
+                                </strong> ·
+                                Shared recording days across selected metrics: <strong>{{ multi_metric_comparison.daily_co_occurrence_count }}</strong>.
+                            </p>
+                            <p class="insight-help">{{ multi_metric_comparison.disclaimer }}</p>
+                        </div>
+                    </header>
+
+                    {% if multi_metric_plot.skipped_series %}
+                        <div class="comparison-warning" role="status">
+                            <strong>Skipped from normalized plot:</strong>
+                            {% for item in multi_metric_plot.skipped_series %}
+                                <span>{{ item.label }} ({{ item.unit }}): {% if item.reason == 'zero_variance' %}constant values (zero variance){% else %}insufficient data (at least 2 measurements required){% endif %}{% if not forloop.last %}; {% endif %}</span>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+
+                    <article class="analytics-card">
+                        {% if multi_metric_plot.payload.data %}
+                            {{ multi_metric_plot.payload|json_script:multi_metric_plot.data_id }}
+                            <div
+                                class="analytics-plot"
+                                id="{{ multi_metric_plot.chart_id }}"
+                                data-chart-data-id="{{ multi_metric_plot.data_id }}"
+                                role="img"
+                                aria-label="Multi-metric comparison chart"
+                            ></div>
+                        {% else %}
+                            <div class="analytics-empty" role="status">
+                                <h3>No plottable data for selected metrics</h3>
+                                <p>Add measurements in the selected date range or switch comparison mode.</p>
+                            </div>
+                        {% endif %}
+                    </article>
+                </section>
+            {% endif %}
+
             <section class="insights-section" aria-labelledby="insights-title">
                 <header class="insights-header">
                     <div>
@@ -231,7 +442,8 @@
                                             <span>
                                                 {{ row.label }}: {{ row.previous|floatformat:1 }} →
                                                 {{ row.current|floatformat:1 }} {{ comparison.unit }}
-                                                (change {{ row.change|floatformat:1 }})
+                                                (change {{ row.change|floatformat:1 }},
+                                                {% if row.percentage_change != None %}{{ row.percentage_change|floatformat:2 }}%{% else %}% change unavailable{% endif %})
                                             </span>
                                         {% endfor %}
                                     {% else %}
