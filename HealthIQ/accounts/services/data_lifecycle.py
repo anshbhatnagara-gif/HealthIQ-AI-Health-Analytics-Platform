@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from health_profiles.models import HealthProfile
 from health_records.models import HealthRecord
+from ml_engine.storage import UnsafeModelStoragePath, delete_owner_model_storage
 from report_analyzer.models import HealthReport
 from report_analyzer.storage import (
     UnsafeStoragePath,
@@ -132,8 +133,9 @@ def delete_user_account(user):
             for storage, name, path in files_to_remove:
                 delete_storage_file(storage, name)
 
+            delete_owner_model_storage(locked_user.pk)
             locked_user.delete()
-    except (OSError, UnsafeStoragePath) as error:
+    except (OSError, UnsafeStoragePath, UnsafeModelStoragePath) as error:
         raise DataDeletionError(
             'Account deletion could not safely remove all associated files.'
         ) from error

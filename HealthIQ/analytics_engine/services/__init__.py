@@ -9,6 +9,13 @@ from .charts import (
     build_period_comparison_chart,
 )
 from .comparisons import compare_date_ranges
+from .correlations import (
+    CORRELATION_DISCLAIMER,
+    MIN_CORRELATION_SAMPLES,
+    SMALL_CORRELATION_SAMPLE_THRESHOLD,
+    analyze_metric_correlations,
+)
+from .period_summary import build_personalized_period_comparisons
 from .multi_metric import METRIC_SERIES_SPECS, compare_multiple_metrics
 from .metrics import (
     filter_valid_metric_records,
@@ -38,14 +45,19 @@ from .trends import (
 )
 
 __all__ = [
+    'CORRELATION_DISCLAIMER',
     'DEFAULT_MINIMUM_TREND_POINTS',
     'DEFAULT_ROLLING_WINDOW',
     'DEFAULT_STABLE_RELATIVE_CHANGE_THRESHOLD',
     'DEFAULT_STABLE_SLOPE_THRESHOLD',
     'MAX_INSIGHT_BUCKETS',
     'METRIC_SERIES_SPECS',
+    'MIN_CORRELATION_SAMPLES',
+    'SMALL_CORRELATION_SAMPLE_THRESHOLD',
     'TrendThresholds',
+    'analyze_metric_correlations',
     'build_descriptive_summary',
+    'build_personalized_period_comparisons',
     'calculate_component_trend',
     'compute_series_statistics',
     'filter_records_dataframe',

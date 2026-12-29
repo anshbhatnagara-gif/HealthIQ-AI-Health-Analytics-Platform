@@ -17,9 +17,11 @@ flowchart TD
     Records["health_records\n(HealthRecord CRUD)"]
     Reports["report_analyzer\n(Upload, OCR, Table Review, Download)"]
     Analytics["analytics_engine\n(Descriptive Stats, Insights, Charts)"]
+    ML["ml_engine\n(Local ML Training, Forecast, Outliers)"]
     AI["ai_engine\n(Curated Glossary & Rule-Based Explanations)"]
     DB[("SQLite\nHealthIQ/db.sqlite3")]
     PrivateFS[("PrivateReportStorage\nHealthIQ/private_report_uploads/")]
+    PrivateML[("PrivateModelStorage\nHealthIQ/private_ml_models/")]
     MediaFS[("MEDIA_ROOT\nprofile_photos/")]
 
     Browser --> Urls
@@ -27,7 +29,10 @@ flowchart TD
     Urls --> Profiles
     Urls --> Records
     Urls --> Reports
+    Urls --> ML
     Accounts --> Analytics
+    Accounts --> ML
+    ML --> Records
     Records --> AI
     Reports --> AI
     Analytics --> Records
@@ -36,6 +41,7 @@ flowchart TD
     Records --> DB
     Reports --> DB
     Reports --> PrivateFS
+    ML --> PrivateML
     Accounts --> MediaFS
 ```
 
@@ -49,6 +55,8 @@ flowchart TD
 | `/health-profile/` | `health_profiles.urls` | Health profile view & edit |
 | `/health-records/` | `health_records.urls` | Health record list, add, detail, edit, delete |
 | `/health-reports/` | `report_analyzer.urls` | Upload, list, detail, review text, review results, download, delete |
+| `/ml/` | `ml_engine.urls` | Local ML workspace, training (`POST`), prediction/anomaly/version JSON endpoints, model rollback & retirement (`POST`) |
+| `/insights/` | `ai_engine.urls` | Personalized insights dashboard, owner-scoped history filtering, review/dismiss/reopen (`POST`), JSON API (`/insights/api/`) |
 
 ---
 
@@ -75,9 +83,25 @@ flowchart TD
   - `metrics.py`: Unit-separated metric summaries (never mixes incompatible units such as `°C` and `°F`).
   - `insights.py`: Weekly/monthly period series, equal-length previous-period comparisons, recording cadence (`active_days`, `median_gap_days`), and first-vs-latest chronological summaries.
   - `charts.py`: Serializes Plotly figures (`data`, `layout`, `config`) embedded safely via Django's `json_script` template tag and rendered by `static/js/analytics_dashboard.js`.
+  - `correlations.py`: Owner-isolated, daily-aggregated Pearson and Spearman correlation service (`scipy.stats`) enforcing minimum overlapping days (`6`), zero-variance rejection, cross-unit `°C`/`°F` exclusion, IQR outlier detection, method-divergence warnings, and non-causation disclaimers.
+  - `period_summary.py`: Reuses `compare_date_ranges()` to format weekly, monthly, and optional selected-range comparisons with readable narratives and explicit missing-period, small-sample, and zero-baseline handling.
+
+### `ml_engine`
+- Pure service and private-storage app (no database models or migrations):
+  - `storage.py`: `PrivateModelStorage` rooted at `ML_MODELS_ROOT` (`HealthIQ/private_ml_models/`), outside `MEDIA_ROOT`, blocking URL exposure, path traversal, and symlinks; provides cross-platform atomic lockfile + in-process thread-lock helpers (`storage_file_lock`, `try_acquire_exclusive_lock`, stale lock detection/recovery).
+  - `services/constants.py`: Supported unit-separated metric specs (`blood_pressure:systolic`, `blood_pressure:diastolic`, `heart_rate:value`, `blood_glucose:value`, `body_temperature:value:c`, `body_temperature:value:f`), minimum observation thresholds (`12` for Linear/IsolationForest, `20` for RandomForest), horizon bounds (`1–14` days), lifecycle statuses (`active`, `verified`, `retired`, `failed`), freshness thresholds (`30` days / `5` new observations), local resource limits (`5,000` observations, `30s` soft timeout), and non-clinical disclaimers.
+  - `services/dataset.py`: Owner-scoped dataset extraction reusing `analytics_engine.services.records`, dropping non-finite/out-of-bounds/future rows, excluding `notes`/PII, and averaging exact duplicate timestamps to prevent split boundary leakage.
+  - `services/features.py`: Strictly causal features (`days_since_start`, `gap_from_prev_days`, `hour_sin`, `hour_cos`, `lag_1`, `rolling_mean_3`) using `shift(1)` so target/future data never enters features.
+  - `services/splitting.py`: Chronological train/test splitting enforcing `max(train_timestamps) < min(test_timestamps)` with no random shuffling.
+  - `services/evaluation.py`: Holdout `MAE`, `RMSE`, `R²` (when `n_test >= 2` and target variance > 0), persistence and training-mean baseline comparisons with percentage deltas, evaluation date, model version, small-dataset and synthetic-benchmark warnings, empirical residual SD, and explicit non-production/non-clinical readiness flags.
+  - `services/persistence.py`: Versioned `registry.json` (`schema_version: "2.0"`) + `joblib` + `metadata.json` persistence with metadata schema validation (blocking disallowed raw-data keys), compatibility checks, freshness checks, atomic fsynced writes, pre-promotion verification, safe rollback (`rollback_model_version`), controlled retirement (`retire_model_version`), failed/interrupted training attempt logs (`record_failed_training`), and SHA-256 + `salted_hmac` verification before `joblib.load()`, retaining up to 5 versions per metric and algorithm while preserving the active version.
+  - `services/training.py`, `prediction.py`, `anomaly.py`, `charts.py`, `overview.py`: Lock-protected local `LinearRegression`, `RandomForestRegressor` (`n_jobs=1`), and `IsolationForest` (`n_jobs=1`) training; recursive multi-step forecasting with distinct status codes (`ok`, `insufficient_data`, `model_not_trained`, `model_retired`, `model_incompatible`, `artifact_rejected`, `model_load_failed`, `prediction_failed`); live owner-scoped holdout actual-vs-predicted computation (no raw data in artifacts); owner-scoped minimal `anomaly_history.json` persistence; and Plotly forecast + actual-vs-predicted chart serialization.
 
 ### `ai_engine`
-- Pure deterministic, rule-based educational service layer (**no external AI/LLM APIs**, no models):
+- Deterministic, rule-based educational and local statistical insights app (**no external AI/LLM APIs**):
+  - `models.py` & `migrations/0001_initial.py`: `HealthInsightRecord` storing minimal owner-scoped aggregate insight history (no raw health datasets, notes, or reports) with unique `(user, fingerprint)` constraint and composite indexes on `(user, status, -priority_score)` and `(user, metric_key, category)`. *(Migration generated; not auto-applied to `db.sqlite3`.)*
+  - `forms.py`, `urls.py`, `views.py`: `/insights/` dashboard (syncs owner insights, filters by metric/category/status, sets `Cache-Control: private, no-store`), `POST /insights/<pk>/action/` (CSRF-protected owner-scoped `review`, `dismiss`, `reopen`), and `GET /insights/api/`.
+  - `services/insights_engine.py`: Combines `analytics_engine` trends, `period_summary` comparisons, recording cadence, `correlations`, and `ml_engine` forecasts/outliers into deduplicated, transparently ranked, evidence-backed observations with explicit disclaimers and `sync_user_insights()` persistence preserving `reviewed`/`dismissed` user state.
   - `glossary.py` (Phase 6.1): 14 curated `MedicalTermExplanation` entries with `CLINICAL_CONTEXT_NOTICE`, authoritative URLs, and **no numeric reference ranges**. Includes separate entries for `Hemoglobin`, `HbA1C (hemoglobin A1C)`, `Blood glucose`, and `Estimated average glucose (eAG)`.
   - `terminology.py` (Phase 6.1): Case/whitespace-insensitive normalized lookup (`explain_medical_term`) with curated aliases and 100-character input cap.
   - `health_values.py` (Phase 6.2): Neutral explanations of loaded `HealthRecord` instances excluding private notes, record IDs, and user IDs.
@@ -270,6 +294,20 @@ erDiagram
 - `config/health.py` provides `GET /healthz/`; it executes `SELECT 1` and returns only generic ready/degraded status with `no-store` caching.
 - `config/views.py` provides generic 400/403/404/500 handlers backed by templates under `templates/errors/`.
 - `config/settings.py` configures separate development/production console log levels and a credential-redaction logging filter.
-- Static and media roots are separate; private report storage remains outside `MEDIA_ROOT`.
+- Static and media roots are separate; private report storage and private ML model storage remain outside `MEDIA_ROOT`.
 - WSGI and ASGI entry points remain `config.wsgi:application` and `config.asgi:application`.
 - [DEPLOYMENT.md](DEPLOYMENT.md) documents provider-neutral HTTPS, proxy, backup, migration, static, server, monitoring and rollback procedures.
+
+## 10. Local Machine Learning Pipeline
+
+- **Data Preparation & Training:** Authenticated users trigger training via `POST /ml/train/` (CSRF-protected). Each metric+unit series is cleaned, chronologically sorted, split without shuffling, fitted inside a `scikit-learn` `Pipeline` on `X_train` only, evaluated on `X_test` against naive baselines, and signed before persistence.
+- **Inference & Dashboard Integration:** `GET /dashboard/` reuses the already-fetched `shared_dataframe` and reads local `metadata.json` files without adding SQL queries. `GET /ml/` and `/ml/predict/` load verified owner artifacts to emit clearly labeled experimental estimates; `GET /ml/anomalies/` returns explainable `IsolationForest` statistical outliers.
+- **Account Deletion Cleanup:** `accounts.services.data_lifecycle.delete_user_account()` removes the user's `private_ml_models/<sha256(user_id)>` directory alongside reports and profile photos.
+- **Limitations:** Forecasts and anomaly scores are experimental statistical summaries of personal logs only; they are not clinically validated and do not diagnose conditions or detect medical emergencies.
+
+## 11. Personalized Intelligence & Explainable Insights Layer
+
+- `GET /dashboard/` passes the already-fetched `shared_dataframe`, `health_insights`, `health_trends`, and `ml_overview` directly into `ai_engine.services.build_personalized_insights()`, keeping dashboard SQL queries unchanged at 5 and adding `Cache-Control: private, no-store` / `X-Content-Type-Options: nosniff`.
+- `GET /insights/` synchronizes generated insights into owner-scoped `HealthInsightRecord` rows (preserving `reviewed`/`dismissed` status and incrementing `occurrence_count` on active re-observation).
+- Account deletion cascades through `HealthInsightRecord.user` (`on_delete=models.CASCADE`), removing all persisted insight history alongside health records, reports, profile photos, and private ML storage.
+- All correlation, comparison, ranking, and explanation logic executes locally without external APIs or clinical claims.

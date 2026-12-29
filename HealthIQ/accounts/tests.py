@@ -2179,3 +2179,86 @@ class ProductionReadinessTests(TestCase):
             'django.middleware.security.SecurityMiddleware',
             settings.MIDDLEWARE,
         )
+
+
+class AccountVerificationTemplateContractTests(TestCase):
+    def _render_and_capture_template_errors(self, url):
+        records = []
+
+        class _CaptureHandler(logging.Handler):
+            def emit(self, log_record):
+                records.append(log_record)
+
+        tpl_logger = logging.getLogger('django.template')
+        prev_level = tpl_logger.level
+        handler = _CaptureHandler(level=logging.DEBUG)
+        tpl_logger.addHandler(handler)
+        tpl_logger.setLevel(logging.DEBUG)
+        try:
+            response = self.client.get(url)
+        finally:
+            tpl_logger.removeHandler(handler)
+            tpl_logger.setLevel(prev_level)
+
+        template_errors = [
+            rec.getMessage()
+            for rec in records
+            if 'Exception while resolving variable' in rec.getMessage()
+            or (rec.exc_info and 'VariableDoesNotExist' in str(rec.exc_info[0]))
+        ]
+        return response, template_errors
+
+    def test_missing_email_verification_and_profile_fields_do_not_invent_status_or_warn(self):
+        user = get_user_model().objects.create_user(
+            email='no-email-record@example.test',
+            password='Account-Verify-Password-123!',
+            full_name='',
+        )
+        self.client.force_login(user)
+
+        for url_name in ('accounts:dashboard', 'accounts:profile', 'accounts:account-settings'):
+            with self.subTest(url_name=url_name):
+                response, template_errors = self._render_and_capture_template_errors(
+                    reverse(url_name),
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(response.context['email_verified'])
+                self.assertEqual(response.context['account_status_label'], 'Unavailable')
+                self.assertContains(response, 'Unavailable')
+                self.assertNotContains(response, 'Verification pending')
+                self.assertEqual(template_errors, [])
+
+    def test_pending_and_verified_email_states_render_accurately_without_warnings(self):
+        user = get_user_model().objects.create_user(
+            email='state-check@example.test',
+            password='Account-Verify-Password-123!',
+            full_name='State Member',
+        )
+        email_obj = EmailAddress.objects.create(
+            user=user,
+            email=user.email,
+            primary=True,
+            verified=False,
+        )
+        self.client.force_login(user)
+
+        dash_pending, errors_pending = self._render_and_capture_template_errors(
+            reverse('accounts:dashboard'),
+        )
+        self.assertEqual(dash_pending.status_code, 200)
+        self.assertFalse(dash_pending.context['email_verified'])
+        self.assertEqual(dash_pending.context['account_status_label'], 'Verification pending')
+        self.assertContains(dash_pending, 'Verification pending')
+        self.assertEqual(errors_pending, [])
+
+        email_obj.verified = True
+        email_obj.save(update_fields=['verified'])
+
+        dash_verified, errors_verified = self._render_and_capture_template_errors(
+            reverse('accounts:dashboard'),
+        )
+        self.assertEqual(dash_verified.status_code, 200)
+        self.assertTrue(dash_verified.context['email_verified'])
+        self.assertEqual(dash_verified.context['account_status_label'], 'Verified')
+        self.assertContains(dash_verified, 'Verified')
+        self.assertEqual(errors_verified, [])

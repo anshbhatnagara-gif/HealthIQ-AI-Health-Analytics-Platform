@@ -49,7 +49,11 @@ def health_record_create(request):
             return redirect('health_records:detail', pk=record.pk)
     else:
         form = HealthRecordForm()
-    return render(request, 'health_records/add_health_record.html', {'form': form})
+    return render(
+        request,
+        'health_records/add_health_record.html',
+        {'form': form, 'record': None},
+    )
 
 
 @login_required

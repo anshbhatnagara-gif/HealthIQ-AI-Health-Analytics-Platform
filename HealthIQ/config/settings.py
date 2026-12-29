@@ -395,6 +395,7 @@ INSTALLED_APPS = [
     'health_records',
     'analytics_engine',
     'ai_engine',
+    'ml_engine',
     'report_analyzer',
 ]
 
@@ -511,6 +512,7 @@ STATICFILES_DIRS = [
 ]
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+ML_MODELS_ROOT = BASE_DIR / 'private_ml_models'
 
 static_root_value = os.environ.get('DJANGO_STATIC_ROOT', 'staticfiles').strip()
 if not static_root_value:
@@ -526,6 +528,7 @@ static_source_resolved = [
 ]
 media_root_resolved = MEDIA_ROOT.resolve()
 private_report_root_resolved = (BASE_DIR / 'private_report_uploads').resolve()
+private_ml_root_resolved = ML_MODELS_ROOT.resolve()
 if (
     any(
         static_root_resolved == source
@@ -539,10 +542,13 @@ if (
     or static_root_resolved == private_report_root_resolved
     or static_root_resolved in private_report_root_resolved.parents
     or private_report_root_resolved in static_root_resolved.parents
+    or static_root_resolved == private_ml_root_resolved
+    or static_root_resolved in private_ml_root_resolved.parents
+    or private_ml_root_resolved in static_root_resolved.parents
 ):
     raise ImproperlyConfigured(
-        'DJANGO_STATIC_ROOT must not overlap static sources, MEDIA_ROOT, or '
-        'private report storage.'
+        'DJANGO_STATIC_ROOT must not overlap static sources, MEDIA_ROOT, '
+        'private report storage, or private ML model storage.'
     )
 
 # Production-safe operational logging. Health data and report contents should

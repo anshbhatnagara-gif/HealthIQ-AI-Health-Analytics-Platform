@@ -45,6 +45,8 @@ urlpatterns = [
     path('health-profile/', include('health_profiles.urls')),
     path('health-records/', include('health_records.urls')),
     path('health-reports/', include('report_analyzer.urls')),
+    path('ml/', include('ml_engine.urls')),
+    path('insights/', include('ai_engine.urls')),
     path('accounts/', include('allauth.account.urls')),
 ]
 

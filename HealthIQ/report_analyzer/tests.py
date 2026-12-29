@@ -1908,3 +1908,159 @@ class ExtractionReliabilityTests(IsolatedPrivateReportStorageTestCase):
             rows[0]['provenance']['status'],
             'Unavailable',
         )
+
+    def _get_detail_with_template_debug_check(self, report):
+        import logging
+
+        records = []
+
+        class _CaptureHandler(logging.Handler):
+            def emit(self, log_record):
+                records.append(log_record)
+
+        tpl_logger = logging.getLogger('django.template')
+        prev_level = tpl_logger.level
+        handler = _CaptureHandler(level=logging.DEBUG)
+        tpl_logger.addHandler(handler)
+        tpl_logger.setLevel(logging.DEBUG)
+        try:
+            response = self.client.get(
+                reverse('report_analyzer:detail', kwargs={'pk': report.pk}),
+            )
+        finally:
+            tpl_logger.removeHandler(handler)
+            tpl_logger.setLevel(prev_level)
+
+        template_errors = [
+            rec.getMessage()
+            for rec in records
+            if 'Exception while resolving variable' in rec.getMessage()
+            or (rec.exc_info and 'VariableDoesNotExist' in str(rec.exc_info[0]))
+        ]
+        return response, template_errors
+
+    def test_detail_normalizes_missing_optional_fields_without_mutating_stored_ocr_data(self):
+        user = get_user_model().objects.create_user(
+            email='sparse-detail@example.test',
+            password='Sparse-Detail-Password-123!',
+        )
+        self.client.force_login(user)
+
+        sparse_rows = [
+            {
+                'test_name': 'HDL',
+                'value': '55',
+                'unit': 'mg/dL',
+                'reference_range': '> 40',
+                'review_status': 'low_confidence',
+                'confidence': 0.65,
+                'ocr_source': True,
+                'provenance': {
+                    'status': 'Available',
+                    'source': 'PDF page 1',
+                    'format': 'pdf',
+                    'page_number': 1,
+                },
+            }
+        ]
+        report = HealthReport.objects.create(
+            user=user,
+            file=ContentFile(b'%PDF-synthetic', name='sparse-detail.pdf'),
+            original_filename='sparse-detail.pdf',
+            source_format=HealthReport.SourceFormat.PDF,
+            status=HealthReport.Status.PROCESSED,
+            ocr_used=True,
+            extracted_text='HDL\t55\tmg/dL\t> 40',
+            structured_results=sparse_rows,
+        )
+
+        response, template_errors = self._get_detail_with_template_debug_check(report)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(template_errors, [])
+
+        # Presentation boundary normalizes optional fields safely.
+        display_row = response.context['structured_rows'][0]
+        self.assertIsNone(display_row['report_date'])
+        self.assertEqual(display_row['duplicate_warning'], '')
+        self.assertEqual(display_row['conflict_warning'], '')
+        self.assertEqual(display_row['uncertainty'], '')
+        self.assertEqual(display_row['provenance_display'], 'PDF page 1')
+
+        # Stored OCR JSON in database must remain completely untouched.
+        report.refresh_from_db()
+        stored_row = report.structured_results[0]
+        self.assertNotIn('report_date', stored_row)
+        self.assertNotIn('duplicate_warning', stored_row)
+        self.assertNotIn('conflict_warning', stored_row)
+
+    def test_detail_renders_user_reviewed_duplicate_and_conflict_rows_without_warnings(self):
+        user = get_user_model().objects.create_user(
+            email='reviewed-warnings@example.test',
+            password='Reviewed-Detail-Password-123!',
+        )
+        self.client.force_login(user)
+
+        rows = extract_structured_lab_results(
+            'HDL\t55\tmg/dL\t40-60\n'
+            'HDL\t55\tmg/dL\t40-60\n'
+            'HDL\t58\tmg/dL\t40-60',
+            ocr_source=True,
+        )
+        # Drop duplicate_warning/conflict_warning on row 0 via user review submission,
+        # while keeping rows 1 and 2 with duplicate & conflict warnings.
+        report = HealthReport.objects.create(
+            user=user,
+            file=ContentFile(b'%PDF-synthetic', name='warnings-detail.pdf'),
+            original_filename='warnings-detail.pdf',
+            source_format=HealthReport.SourceFormat.PDF,
+            status=HealthReport.Status.PROCESSED,
+            ocr_used=True,
+            extracted_text='HDL\t55\tmg/dL\t40-60\nHDL\t55\tmg/dL\t40-60\nHDL\t58\tmg/dL\t40-60',
+            structured_results=rows,
+        )
+
+        # Render with duplicate and conflict warnings directly.
+        resp_before, errs_before = self._get_detail_with_template_debug_check(report)
+        self.assertEqual(resp_before.status_code, 200)
+        self.assertEqual(errs_before, [])
+        self.assertContains(resp_before, 'Likely duplicate measurement')
+        self.assertContains(resp_before, 'Conflicting values were found')
+
+        # Submit manual review correction for row 0 and re-render.
+        review_resp = self.client.post(
+            reverse('report_analyzer:review_results', kwargs={'pk': report.pk}),
+            {
+                'test_name_0': 'HDL',
+                'value_0': '56',
+                'unit_0': 'mg/dL',
+                'reference_range_0': '40-60',
+                'report_date_0': '2026-01-15',
+                'test_name_1': 'HDL',
+                'value_1': '55',
+                'unit_1': 'mg/dL',
+                'reference_range_1': '40-60',
+                'report_date_1': '',
+                'test_name_2': 'HDL',
+                'value_2': '58',
+                'unit_2': 'mg/dL',
+                'reference_range_2': '40-60',
+                'report_date_2': '',
+            },
+        )
+        self.assertRedirects(
+            review_resp,
+            reverse('report_analyzer:detail', kwargs={'pk': report.pk}),
+        )
+        report.refresh_from_db()
+        self.assertTrue(report.ocr_reviewed)
+        self.assertEqual(report.structured_results[0]['review_status'], 'user_reviewed')
+        self.assertEqual(report.structured_results[0]['value'], '56')
+        self.assertEqual(report.structured_results[0]['report_date'], '2026-01-15')
+
+        resp_after, errs_after = self._get_detail_with_template_debug_check(report)
+        self.assertEqual(resp_after.status_code, 200)
+        self.assertEqual(errs_after, [])
+        self.assertContains(resp_after, 'User reviewed')
+        self.assertContains(resp_after, 'value="2026-01-15"')
+        self.assertContains(resp_after, 'Likely duplicate measurement')
+        self.assertContains(resp_after, 'Conflicting values were found')

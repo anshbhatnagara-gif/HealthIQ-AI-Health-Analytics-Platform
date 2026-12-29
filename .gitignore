@@ -22,10 +22,11 @@ local_settings.py
 .env.*
 !.env.example
 
-# User uploaded media
+# User uploaded media and private storage
 media/
 uploads/
 HealthIQ/private_report_uploads/
+HealthIQ/private_ml_models/
 
 # IDE
 .vscode/

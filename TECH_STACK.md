@@ -42,13 +42,16 @@ HealthIQ performs all OCR and document parsing **locally on-device** with zero e
 
 ---
 
-## Analytics, Data & Visualization
+## Analytics, Machine Learning & Visualization
 
 | Library | Version | Actual Purpose |
 |---|---|---|
-| **pandas** | `3.1.2` | Time-series DataFrames, timezone-localized filtering, period grouping, and metric summaries in `analytics_engine` |
-| **numpy** | `2.5.5` | Numerical array backing for `pandas` and RapidOCR image inputs |
-| **plotly** | `7.2.0` | Builds interactive chart JSON payloads (`data`, `layout`, `config`) in `analytics_engine/services/charts.py` |
+| **pandas** | `3.1.2` | Time-series DataFrames, timezone-localized filtering, period grouping, and metric summaries in `analytics_engine` and `ml_engine` |
+| **numpy** | `2.5.5` | Numerical array backing for `pandas`, RapidOCR image inputs, and `ml_engine` feature/evaluation math |
+| **scikit-learn** | `1.10.0` | Local `Pipeline`s (`StandardScaler`, `RobustScaler`, `LinearRegression`, `RandomForestRegressor`, `IsolationForest` with `n_jobs=1`) and chronological holdout metrics (`MAE`, `RMSE`, `R²`) in `ml_engine` |
+| **joblib** | `1.6.0` | Local atomic serialization/deserialization of schema- and HMAC-verified `scikit-learn` pipelines in `ml_engine/services/persistence.py` |
+| **scipy** | `1.18.1` | Numerical computing dependency of `scikit-learn` and direct `scipy.stats` Pearson (`pearsonr`) / Spearman (`spearmanr`) correlation calculations in `analytics_engine/services/correlations.py` |
+| **plotly** | `7.2.0` | Builds interactive descriptive and ML forecast chart JSON payloads (`data`, `layout`, `config`) |
 | **narwhals** | `2.31.0` | DataFrame compatibility dependency of Plotly |
 | **python-dateutil** | `4.0.0` | Date/time parsing dependency of `pandas` |
 
@@ -81,7 +84,7 @@ These packages are pinned in `HealthIQ/requirements.txt` as transitive dependenc
 - **Testing:** `pytest` (`9.2.0`), `iniconfig` (`2.3.1`), `pluggy` (`1.7.0`), `pygments` (`2.21.0`), `colorama` (`0.4.6`)
 - **PyMuPDF extras:** `pymupdf-layout` (`2.3`), `pymupdf4llm` (`2.3`), `tabulate` (`0.10.0`), `networkx` (`3.7`), `psutil` (`7.2.2`)
 - **ONNX Runtime / serialization:** `flatbuffers` (`26.12.11`), `protobuf` (`7.37.1`), `packaging` (`26.4`)
-- **Scientific / ML packages (not yet used in active app logic):** `scikit-learn` (`1.10.0`), `scipy` (`1.18.1`), `joblib` (`1.6.0`), `cloudpickle` (`3.1.3`), `threadpoolctl` (`3.8.0`)
+- **ML utilities (transitive runtime dependencies of `scikit-learn`):** `cloudpickle` (`3.1.3`), `threadpoolctl` (`3.8.0`)
 
 ---
 

@@ -440,3 +440,71 @@ class HealthRecordViewsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'cannot be in the future')
         self.assertFalse(HealthRecord.objects.exists())
+
+    def test_create_invalid_post_and_edit_forms_have_no_template_debug_errors(self):
+        import logging
+
+        self.login()
+        record = self.create_record()
+        records = []
+
+        class _CaptureHandler(logging.Handler):
+            def emit(self, log_record):
+                records.append(log_record)
+
+        tpl_logger = logging.getLogger('django.template')
+        prev_level = tpl_logger.level
+        handler = _CaptureHandler(level=logging.DEBUG)
+        tpl_logger.addHandler(handler)
+        tpl_logger.setLevel(logging.DEBUG)
+        try:
+            create_get = self.client.get(reverse('health_records:create'))
+            invalid_data = self.form_data()
+            invalid_data['systolic'] = ''
+            invalid_data['diastolic'] = '84'
+            invalid_data['notes'] = 'Preserved bound note'
+            create_invalid_post = self.client.post(
+                reverse('health_records:create'),
+                invalid_data,
+            )
+            edit_invalid_data = self.form_data()
+            edit_invalid_data['systolic'] = ''
+            edit_invalid_post = self.client.post(
+                reverse('health_records:update', args=[record.pk]),
+                edit_invalid_data,
+            )
+        finally:
+            tpl_logger.removeHandler(handler)
+            tpl_logger.setLevel(prev_level)
+
+        self.assertEqual(create_get.status_code, 200)
+        self.assertIsNone(create_get.context['record'])
+        self.assertContains(create_get, 'Add record')
+        self.assertContains(create_get, reverse('health_records:list'))
+
+        self.assertEqual(create_invalid_post.status_code, 200)
+        self.assertIsNone(create_invalid_post.context['record'])
+        self.assertTrue(create_invalid_post.context['form'].is_bound)
+        self.assertContains(create_invalid_post, 'Enter the systolic blood pressure')
+        self.assertContains(create_invalid_post, 'value="84"')
+        self.assertContains(create_invalid_post, 'Preserved bound note')
+        self.assertContains(create_invalid_post, 'Add record')
+        self.assertContains(create_invalid_post, reverse('health_records:list'))
+
+        self.assertEqual(edit_invalid_post.status_code, 200)
+        self.assertEqual(edit_invalid_post.context['record'], record)
+        self.assertTrue(edit_invalid_post.context['form'].is_bound)
+        self.assertContains(edit_invalid_post, 'Enter the systolic blood pressure')
+        self.assertContains(edit_invalid_post, 'Save changes')
+        self.assertContains(
+            edit_invalid_post,
+            reverse('health_records:detail', args=[record.pk]),
+        )
+
+        template_errors = [
+            rec.getMessage()
+            for rec in records
+            if 'Exception while resolving variable' in rec.getMessage()
+            or (rec.exc_info and 'VariableDoesNotExist' in str(rec.exc_info[0]))
+        ]
+        self.assertEqual(template_errors, [])

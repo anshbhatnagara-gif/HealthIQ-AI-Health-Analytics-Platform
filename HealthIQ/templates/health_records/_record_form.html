@@ -48,7 +48,7 @@
 
     <p class="field-help">Measurements are private to your account. Records are for personal tracking and do not replace medical advice.</p>
     <div class="form-actions">
-        <button class="primary-button compact-button" type="submit">{% if record %}Save changes{% else %}Add record{% endif %}</button>
-        <a class="secondary-button" href="{% if record %}{% url 'health_records:detail' record.pk %}{% else %}{% url 'health_records:list' %}{% endif %}">Cancel</a>
+        <button class="primary-button compact-button" type="submit">{% if record and record.pk %}Save changes{% else %}Add record{% endif %}</button>
+        <a class="secondary-button" href="{% if record and record.pk %}{% url 'health_records:detail' record.pk %}{% else %}{% url 'health_records:list' %}{% endif %}">Cancel</a>
     </div>
 </form>

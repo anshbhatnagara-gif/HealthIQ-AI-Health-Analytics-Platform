@@ -31,6 +31,8 @@ from analytics_engine.services.insights import (
     _previous_range,
     _validate_bucket_limit,
 )
+from ai_engine.services import build_personalized_insights
+from ml_engine.services import get_user_ml_overview
 from report_analyzer.models import HealthReport
 
 from .forms import AccountDeletionForm, ProfileEditForm
@@ -63,6 +65,27 @@ def _dashboard_prefetch_range(start_date, end_date):
     return None, end_date
 
 
+def _account_verification_context(user):
+    """Return owner email verification state without inventing status if missing."""
+    email_address = (
+        EmailAddress.objects.filter(user=user)
+        .order_by('-primary', '-id')
+        .first()
+    )
+    if email_address is None:
+        return {
+            'profile_email': user.email,
+            'email_verified': None,
+            'account_status_label': 'Unavailable',
+        }
+    verified = bool(email_address.verified)
+    return {
+        'profile_email': email_address.email,
+        'email_verified': verified,
+        'account_status_label': 'Verified' if verified else 'Verification pending',
+    }
+
+
 @login_required
 def dashboard(request):
     filter_submitted = bool(request.GET)
@@ -77,6 +100,8 @@ def dashboard(request):
     period_comparison_plots = []
     multi_metric_comparison = None
     multi_metric_plot = None
+    ml_overview = None
+    personalized_insights = None
 
     today = timezone.localdate()
     date_presets = (
@@ -289,6 +314,20 @@ def dashboard(request):
                         'config': mm_chart['config'],
                     },
                 }
+            ml_overview = get_user_ml_overview(
+                request.user,
+                dataframe=shared_dataframe,
+            )
+            personalized_insights = build_personalized_insights(
+                request.user,
+                start_date=start_date,
+                end_date=end_date,
+                period=period,
+                dataframe=shared_dataframe,
+                health_insights=health_insights,
+                health_trends=health_trends,
+                ml_overview=ml_overview,
+            )
         except ValidationError as error:
             filters_valid = False
             chart_sections = []
@@ -300,14 +339,19 @@ def dashboard(request):
             period_comparison_plots = []
             multi_metric_comparison = None
             multi_metric_plot = None
+            ml_overview = None
+            personalized_insights = None
             for message in error.messages:
                 date_range_form.add_error(None, message)
 
-    return render(
+    verification_context = _account_verification_context(request.user)
+    response = render(
         request,
         'dashboard.html',
         {
             'display_name': _dashboard_display_name(request.user.full_name),
+            'email_verified': verification_context['email_verified'],
+            'account_status_label': verification_context['account_status_label'],
             'date_range_form': date_range_form,
             'date_presets': date_presets,
             'advanced_panel_open': advanced_panel_open,
@@ -321,10 +365,19 @@ def dashboard(request):
             'period_comparison_plots': period_comparison_plots,
             'multi_metric_comparison': multi_metric_comparison,
             'multi_metric_plot': multi_metric_plot,
+            'ml_overview': ml_overview,
+            'personalized_insights': personalized_insights,
             'total_records': total_records,
             'report_count': HealthReport.objects.filter(user=request.user).count(),
         },
     )
+    response['Cache-Control'] = (
+        'private, no-store, no-cache, max-age=0, must-revalidate'
+    )
+    response['Pragma'] = 'no-cache'
+    response['Expires'] = '0'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 @require_POST
@@ -355,17 +408,14 @@ def verification_success(request):
 
 @login_required
 def profile(request):
-    email_address = (
-        EmailAddress.objects.filter(user=request.user)
-        .order_by('-primary', '-id')
-        .first()
-    )
+    verification_context = _account_verification_context(request.user)
     return render(
         request,
         'accounts/profile.html',
         {
-            'profile_email': email_address.email if email_address else request.user.email,
-            'email_verified': bool(email_address and email_address.verified),
+            'profile_email': verification_context['profile_email'],
+            'email_verified': verification_context['email_verified'],
+            'account_status_label': verification_context['account_status_label'],
         },
     )
 
@@ -398,17 +448,14 @@ def edit_profile(request):
 
 @login_required
 def account_settings(request):
-    email_address = (
-        EmailAddress.objects.filter(user=request.user)
-        .order_by('-primary', '-id')
-        .first()
-    )
+    verification_context = _account_verification_context(request.user)
     return render(
         request,
         'accounts/account_settings.html',
         {
-            'profile_email': email_address.email if email_address else request.user.email,
-            'email_verified': bool(email_address and email_address.verified),
+            'profile_email': verification_context['profile_email'],
+            'email_verified': verification_context['email_verified'],
+            'account_status_label': verification_context['account_status_label'],
         },
     )
 

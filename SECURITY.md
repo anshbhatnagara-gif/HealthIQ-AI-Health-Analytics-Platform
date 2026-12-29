@@ -65,7 +65,7 @@ Extensions and client-supplied MIME types are **never** trusted alone:
 - `DJANGO_STATIC_ROOT` defaults to `HealthIQ/staticfiles/`, separate from `HealthIQ/static/` and `MEDIA_ROOT`. `collectstatic` is a deployment operation; uploaded reports remain in private storage outside `MEDIA_ROOT`.
 - `DJANGO_TRUST_PROXY_SSL_HEADER` defaults off. Set it to `true` only in production behind a trusted TLS-terminating proxy that strips client-supplied `X-Forwarded-Proto`, sets the header itself, and prevents direct untrusted access to Django. Otherwise leave it unset; trusting a spoofable proxy header can make Django treat an insecure request as HTTPS.
 - `DJANGO_EMAIL_BACKEND` configures Django's default mailer; local development defaults to the console backend. Production rejects the console backend and requires `DJANGO_DEFAULT_FROM_EMAIL`. SMTP options are read from `DJANGO_EMAIL_*` variables.
-- `.gitignore` excludes `.env`, `.env.*`, `*.sqlite3`, `*.sqlite3-journal`, `HealthIQ/private_report_uploads/`, `media/`, `uploads/`, and `venv/`.
+- `.gitignore` excludes `.env`, `.env.*`, `*.sqlite3`, `*.sqlite3-journal`, `HealthIQ/private_report_uploads/`, `HealthIQ/private_ml_models/`, `media/`, `uploads/`, and `venv/`.
 - `.env.example` contains placeholder variable names only — never real keys or credentials.
 
 ---
@@ -86,9 +86,30 @@ Extensions and client-supplied MIME types are **never** trusted alone:
 - Custom 400/403/404/500 templates provide generic responses. Production 500 responses must not include stack traces or internal paths.
 - Report review provenance is owner-scoped and rendered from stored metadata only. DOCX paragraph/table/row/column and XLSX worksheet/cell/row references are supplied by local parsing; PDF and image locations use page/source identifiers. Unavailable locations are shown explicitly. Private file paths and report contents are not returned as source-location strings.
 
+## 7. Local Machine Learning Security & Privacy
+
+- **Owner Isolation & Zero Cross-User Mixing:** Every dataset preparation, training, lifecycle action (rollback, retire, version listing), prediction, evaluation, and anomaly monitoring call enforces `@login_required` / `is_authenticated`, filters `HealthRecord` strictly by `user=request.user`, and stores artifacts and anomaly history under `HealthIQ/private_ml_models/<sha256(user_id)>/`.
+- **No Sensitive Features or Raw Data in Artifacts:** `notes`, `email`, `full_name`, and raw health record series are never passed into ML features, `metadata.json`, `registry.json`, `anomaly_history.json`, or application logs. `validate_model_metadata()` explicitly rejects forbidden raw-data keys (`raw_records`, `health_records`, `training_rows`, `notes`, `email`, `full_name`, `dataframe`, `observations`).
+- **Private Model Storage & Safe Deserialization:** `PrivateModelStorage.url()` raises `ValueError` so model artifacts cannot be exposed via URLs. HealthIQ never accepts or executes uploaded or user-provided model files. Before `joblib.load()` executes on a locally generated artifact, `ml_engine/services/persistence.py` verifies path containment, regular non-symlink file status, size limits (`<= 25 MB` artifacts, `<= 1 MB` metadata/history, `<= 2 MB` registry), `owner_hash`, required metadata schema, feature compatibility, SHA-256 digest, and `salted_hmac` signature, followed by strict `sklearn.pipeline.Pipeline` and estimator class verification.
+- **Atomic Persistence, Concurrency & Lifecycle Safety:** Registry updates and anomaly history writes use cross-platform in-process thread locks paired with atomic `O_CREAT | O_EXCL` lockfiles and `fsync` + atomic rename writes. Exclusive per-`(user, metric, algorithm)` training locks guard against duplicate concurrent runs and recover stale locks from interrupted jobs safely. New models are verified on disk before replacing the active version; failed/interrupted training leaves the previously verified model active.
+- **CSRF, Parameter Validation & Caching:** `POST /ml/train/`, `POST /ml/models/rollback/`, and `POST /ml/models/retire/` require CSRF and POST; all ML query, version, prediction, and anomaly endpoints validate metric keys, algorithms, version IDs (`^[A-Za-z0-9_-]{8,64}$`), and horizon bounds (`1–14` days) and return `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
+- **Account Deletion Cleanup:** `delete_user_account()` removes the user's `private_ml_models/<sha256(user_id)>` directory cleanly (including artifacts, registry, lockfiles, and anomaly history).
+- **Experimental Disclaimer & Limitations:** ML outputs are strictly experimental statistical estimates and outlier indicators; empirical residual intervals are not clinical confidence intervals; and models are never marked clinically validated or production-ready solely from good holdout metrics.
+
 ---
 
-## 7. Known Security & Operational Limitations
+## 8. Personalized Insights Security & Privacy
+
+- **Owner Isolation & Authentication:** `/insights/`, `/insights/api/`, and `/insights/<pk>/action/` enforce `@login_required`. All insight generation, correlation analysis, period comparison, and `HealthInsightRecord` queries filter strictly by `user=request.user`; cross-user action attempts return `404`.
+- **Minimal Stored Metadata:** `HealthInsightRecord` persists only aggregate statistical evidence, classification labels, explanations, limitations, and timestamps—never raw health record series, `notes`, uploaded reports, or other users' data.
+- **No Sensitive Data in Logs & Safe Caching:** Status-change audit logs record only a 12-character SHA-256 owner hash, action name, and insight category. `/insights/`, `/insights/api/`, and `/dashboard/` return `Cache-Control: private, no-store, no-cache, max-age=0, must-revalidate`, `Pragma: no-cache`, `Expires: 0`, and `X-Content-Type-Options: nosniff`.
+- **CSRF & Method Safety:** `POST /insights/<pk>/action/` requires CSRF and POST (rejects GET with `405`, missing CSRF with `403`).
+- **Local-Only Execution & Non-Diagnostic Boundaries:** All statistical correlations, period comparisons, rankings, and explanations execute locally with zero external AI/LLM/cloud APIs. Outputs are strictly informational statistical observations and are never labeled as medical diagnoses, clinical risk scores, or emergency alerts.
+- **Account Deletion Cleanup:** `HealthInsightRecord.user` uses `on_delete=models.CASCADE`, ensuring `delete_user_account()` removes all persisted insight history for the deleted account.
+
+---
+
+## 9. Known Security & Operational Limitations
 
 - **Profile Photos in `MEDIA_ROOT`:** Unlike medical reports, `User.profile_photo` uses Django's default `MEDIA_ROOT` (served via `static()` when `DEBUG=True`). Do not upload sensitive medical documents as profile photos.
 - **Synchronous OCR & Thread Timeouts:** A hung native ONNX C++ inference call stops waiting at `OcrTimeoutError`, though Python cannot forcibly terminate the underlying worker thread.

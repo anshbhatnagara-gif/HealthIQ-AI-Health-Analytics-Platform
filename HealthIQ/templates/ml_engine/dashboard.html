@@ -1,0 +1,630 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}ML Analytics | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="dashboard-shell">
+    <aside class="dashboard-sidebar">
+        <div class="brand brand-dashboard">
+            <span class="brand-mark" aria-hidden="true">H</span>
+            <span>HealthIQ</span>
+        </div>
+        <nav aria-label="Dashboard navigation">
+            <a href="{% url 'accounts:dashboard' %}">Overview</a>
+            <a href="{% url 'ai_engine:dashboard' %}">Insights</a>
+            <a class="nav-active" href="{% url 'ml_engine:dashboard' %}">ML Analytics</a>
+            <a href="{% url 'health_profiles:detail' %}">Health profile</a>
+            <a href="{% url 'health_records:list' %}">Health records</a>
+            <a href="{% url 'report_analyzer:list' %}">Health reports</a>
+            <a href="{% url 'accounts:profile' %}">Profile</a>
+            <a href="{% url 'accounts:account-settings' %}">Account settings</a>
+        </nav>
+        <form method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}
+            <button class="logout-button" type="submit">Sign out</button>
+        </form>
+    </aside>
+
+    <div class="dashboard-content">
+        <header class="dashboard-header">
+            <div>
+                <p class="eyebrow">Local Machine Learning &amp; Reliability Monitoring</p>
+                <h1>Experimental ML Insights</h1>
+            </div>
+            <button
+                type="button"
+                class="theme-toggle-button"
+                data-theme-toggle
+                aria-pressed="false"
+                aria-label="Switch to dark mode"
+            >
+                <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                </svg>
+                <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+                <span data-theme-label>Light</span>
+            </button>
+        </header>
+
+        <div class="ml-disclaimer-banner" role="note">
+            <strong>Experimental statistical estimates only:</strong>
+            {{ ml_overview.prediction_disclaimer }}
+            <span class="ml-banner-sub">{{ ml_overview.interval_disclaimer }}</span>
+        </div>
+
+        <div class="dashboard-grid ml-kpi-grid">
+            <article class="metric-card">
+                <p>Supported metrics</p>
+                <strong>{{ ml_overview.metrics|length }}</strong>
+                <span>Unit-separated personal health series</span>
+            </article>
+            <article class="metric-card">
+                <p>Eligible for training</p>
+                <strong>{{ ml_overview.eligible_metric_count }}</strong>
+                <span>Metrics meeting &ge; {{ ml_overview.thresholds.linear_regression }} observations</span>
+            </article>
+            <article class="metric-card">
+                <p>Active forecast models</p>
+                <strong>{{ ml_overview.trained_regression_count }}</strong>
+                <span>{{ ml_overview.model_version_count }} stored version(s) in private storage</span>
+            </article>
+            <article class="metric-card">
+                <p>Stale / needs refresh</p>
+                <strong>{{ ml_overview.stale_model_count }}</strong>
+                <span>{% if ml_overview.failed_training_count %}{{ ml_overview.failed_training_count }} failed attempt(s) logged{% else %}No recent training failures{% endif %}</span>
+            </article>
+            <article class="metric-card">
+                <p>Statistical outliers</p>
+                <strong>{{ ml_overview.total_anomaly_count }}</strong>
+                <span>Non-clinical deviations flagged</span>
+            </article>
+        </div>
+
+        <section class="ml-controls-grid" aria-label="ML model training and prediction controls">
+            <article class="insight-card">
+                <h2>Train local models</h2>
+                <p class="insight-help">
+                    Trains scikit-learn models locally on your own chronological records with atomic replacement
+                    and duplicate-run protection. Previous verified models remain usable if training fails.
+                </p>
+                <form method="post" action="{% url 'ml_engine:train' %}" class="ml-inline-form">
+                    {% csrf_token %}
+                    {% if train_form.non_field_errors %}
+                        <div class="form-errors" role="alert">
+                            {% for error in train_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+                        </div>
+                    {% endif %}
+                    <div class="form-group">
+                        <label for="{{ train_form.metric_key.id_for_label }}">{{ train_form.metric_key.label }}</label>
+                        {{ train_form.metric_key }}
+                        {% for error in train_form.metric_key.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                    </div>
+                    <div class="form-group">
+                        <label for="{{ train_form.algorithm.id_for_label }}">{{ train_form.algorithm.label }}</label>
+                        {{ train_form.algorithm }}
+                        {% for error in train_form.algorithm.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                    </div>
+                    <button class="primary-button compact-button" type="submit">Train / refresh models</button>
+                </form>
+            </article>
+
+            <article class="insight-card">
+                <h2>Forecast settings</h2>
+                <p class="insight-help">
+                    Filter the focus metric or adjust the experimental forecast horizon (1–14 days).
+                </p>
+                <form method="get" action="{% url 'ml_engine:dashboard' %}" class="ml-inline-form">
+                    {% if predict_form.non_field_errors %}
+                        <div class="form-errors" role="alert">
+                            {% for error in predict_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+                        </div>
+                    {% endif %}
+                    <div class="form-group">
+                        <label for="{{ predict_form.metric_key.id_for_label }}">{{ predict_form.metric_key.label }}</label>
+                        {{ predict_form.metric_key }}
+                        {% for error in predict_form.metric_key.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                    </div>
+                    <div class="form-group">
+                        <label for="{{ predict_form.algorithm.id_for_label }}">{{ predict_form.algorithm.label }}</label>
+                        {{ predict_form.algorithm }}
+                        {% for error in predict_form.algorithm.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                    </div>
+                    <div class="form-group">
+                        <label for="{{ predict_form.horizon_days.id_for_label }}">{{ predict_form.horizon_days.label }}</label>
+                        {{ predict_form.horizon_days }}
+                        {% for error in predict_form.horizon_days.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+                    </div>
+                    <button class="secondary-button" type="submit">Update view</button>
+                </form>
+            </article>
+        </section>
+
+        <section class="insights-section" aria-labelledby="ml-status-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Dataset sufficiency &amp; model reliability</p>
+                    <h2 id="ml-status-title">Supported metrics &amp; model status</h2>
+                    <p>
+                        Minimum observations required: Linear Regression ({{ ml_overview.thresholds.linear_regression }}),
+                        Isolation Forest ({{ ml_overview.thresholds.isolation_forest }}),
+                        Random Forest ({{ ml_overview.thresholds.random_forest }}).
+                    </p>
+                </div>
+            </header>
+
+            <div class="ml-table-wrap">
+                <table class="comparison-table ml-eval-table">
+                    <thead>
+                        <tr>
+                            <th>Metric</th>
+                            <th>Observations</th>
+                            <th>Dataset sufficiency</th>
+                            <th>Active model</th>
+                            <th>Holdout evaluation</th>
+                            <th>Reliability &amp; status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in ml_overview.metrics %}
+                            <tr>
+                                <td>
+                                    <strong>{{ item.label }}</strong>
+                                    <small class="ml-subtext">{{ item.unit }}</small>
+                                </td>
+                                <td>
+                                    <strong>{{ item.observation_count }}</strong>
+                                    {% if item.duplicate_timestamp_count %}
+                                        <small class="ml-subtext">{{ item.duplicate_timestamp_count }} duplicate timestamp(s) merged</small>
+                                    {% endif %}
+                                    {% if item.invalid_dropped_count %}
+                                        <small class="ml-subtext">{{ item.invalid_dropped_count }} invalid dropped</small>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if item.sufficiency.random_forest.sufficient %}
+                                        <span class="ml-badge ml-badge-ready">Linear + RF + Outlier ready</span>
+                                    {% elif item.sufficiency.linear_regression.sufficient %}
+                                        <span class="ml-badge ml-badge-partial">Linear + Outlier ready</span>
+                                    {% else %}
+                                        <span class="ml-badge ml-badge-insufficient">Insufficient ({{ item.sufficiency.linear_regression.missing }} more needed)</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if item.has_trained_regression %}
+                                        <strong>{{ item.active_algorithm_label }}</strong>
+                                        <small class="ml-subtext">v{{ item.active_version }}</small>
+                                        {% if item.active_freshness %}
+                                            {% if item.active_freshness.is_stale %}
+                                                <span class="ml-badge ml-badge-stale">Stale — refresh recommended</span>
+                                            {% else %}
+                                                <span class="ml-badge ml-badge-ready">Fresh</span>
+                                            {% endif %}
+                                        {% endif %}
+                                    {% elif item.active_lifecycle_status == 'retired' %}
+                                        <span class="ml-badge ml-badge-retired">Retired</span>
+                                    {% elif item.active_lifecycle_status == 'incompatible' %}
+                                        <span class="ml-badge ml-badge-outlier">Incompatible schema</span>
+                                    {% elif item.active_lifecycle_status == 'corrupted' %}
+                                        <span class="ml-badge ml-badge-outlier">Verification failed</span>
+                                    {% else %}
+                                        <span class="ml-subtext">Not trained</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if item.active_evaluation %}
+                                        <span>MAE: <strong>{{ item.active_evaluation.mae }}</strong> {{ item.unit }} · RMSE: <strong>{{ item.active_evaluation.rmse }}</strong></span>
+                                        <small class="ml-subtext">
+                                            R²: {% if item.active_evaluation.r2 != None %}{{ item.active_evaluation.r2 }}{% else %}N/A{% endif %} ·
+                                            Persistence MAE: {{ item.active_evaluation.baseline_persistence_mae }} ·
+                                            Mean MAE: {{ item.active_evaluation.baseline_mean_mae }}
+                                        </small>
+                                        <small class="ml-subtext">
+                                            Train: {{ item.active_evaluation.train_sample_count }} ·
+                                            Holdout: {{ item.active_evaluation.test_sample_count }}
+                                            {% if item.active_evaluation.evaluated_at %} · Eval: {{ item.active_evaluation.evaluated_at|slice:":10" }}{% endif %}
+                                        </small>
+                                    {% else %}
+                                        <span class="ml-subtext">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if item.active_evaluation %}
+                                        <span class="ml-subtext">{{ item.active_evaluation.readiness_label }}</span>
+                                        {% if item.active_evaluation.small_dataset_warning %}
+                                            <small class="ml-subtext ml-warn-text">Small dataset caveat (&lt; 30 observations)</small>
+                                        {% endif %}
+                                        <small class="ml-subtext">Not production-ready or clinically validated</small>
+                                    {% elif item.unavailable_reason %}
+                                        <span class="ml-subtext">{{ item.unavailable_reason }}</span>
+                                    {% else %}
+                                        <span class="ml-subtext">Experimental — awaiting training</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="insights-section" aria-labelledby="ml-predictions-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Observed history vs. experimental forecasts</p>
+                    <h2 id="ml-predictions-title">Experimental forecast charts ({{ ml_overview.horizon_days }}-day horizon)</h2>
+                    <p>
+                        Solid lines show your <strong>actual recorded observations</strong>. Dashed amber lines show
+                        <strong>experimental model predictions</strong>.
+                    </p>
+                </div>
+            </header>
+
+            {% if ml_overview.prediction_charts %}
+                <div class="analytics-grid">
+                    {% for chart in ml_overview.prediction_charts %}
+                        <article class="analytics-card">
+                            <header class="analytics-card-header">
+                                <div>
+                                    <h3>{{ chart.metric_label }} ({{ chart.unit }})</h3>
+                                    <p>
+                                        <span class="ml-badge ml-badge-experimental">Experimental estimate</span>
+                                        {{ chart.prediction.algorithm_label }} · v{{ chart.prediction.model_version }} ·
+                                        {{ chart.prediction.horizon_days }}-day horizon
+                                        {% if chart.prediction.freshness and chart.prediction.freshness.is_stale %}
+                                            <span class="ml-badge ml-badge-stale">Stale model</span>
+                                        {% endif %}
+                                    </p>
+                                    {% if chart.prediction.freshness and chart.prediction.freshness.is_stale %}
+                                        <p class="ml-subtext ml-warn-text">{{ chart.prediction.freshness.note }}</p>
+                                    {% endif %}
+                                </div>
+                            </header>
+                            {{ chart.payload|json_script:chart.data_id }}
+                            <div
+                                class="analytics-plot"
+                                id="{{ chart.chart_id }}"
+                                data-chart-data-id="{{ chart.data_id }}"
+                                role="img"
+                                aria-label="{{ chart.metric_label }} historical versus experimental predicted trend in {{ chart.unit }}"
+                            ></div>
+                            <div class="ml-prediction-table-wrap">
+                                <table class="comparison-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Prediction date</th>
+                                            <th>Experimental estimate</th>
+                                            <th>Empirical 95% residual band (non-clinical)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for point in chart.prediction.predicted_points %}
+                                            <tr>
+                                                <td>{{ point.prediction_date }}</td>
+                                                <td>{{ point.predicted_value }} {{ point.unit }}</td>
+                                                <td>
+                                                    {% if point.lower_bound != None and point.upper_bound != None %}
+                                                        {{ point.lower_bound }} – {{ point.upper_bound }} {{ point.unit }}
+                                                    {% else %}
+                                                        Unavailable
+                                                    {% endif %}
+                                                </td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p class="ml-subtext">
+                                {% if chart.prediction.uncertainty_available %}
+                                    {{ chart.prediction.interval_disclaimer }}
+                                {% elif chart.prediction.uncertainty_note %}
+                                    {{ chart.prediction.uncertainty_note }}
+                                {% endif %}
+                            </p>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="analytics-empty" role="status">
+                    <h3>Why predictions are currently unavailable</h3>
+                    <p>
+                        Record at least {{ ml_overview.thresholds.linear_regression }} cleaned observations for a supported metric
+                        (or roll back / retrain any retired model) and click <strong>Train / refresh models</strong>
+                        to generate experimental trend estimates.
+                    </p>
+                    <ul class="ml-empty-reasons">
+                        {% for item in ml_overview.metrics %}
+                            {% if item.unavailable_reason %}
+                                <li><strong>{{ item.label }}:</strong> {{ item.unavailable_reason }}</li>
+                            {% endif %}
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+        </section>
+
+        <section class="insights-section" aria-labelledby="ml-evaluation-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Chronological holdout validation</p>
+                    <h2 id="ml-evaluation-title">Actual vs. predicted &amp; baseline comparison</h2>
+                    <p>
+                        Models are evaluated strictly on future holdout observations not seen during training or scaling.
+                        Strong holdout metrics on small or synthetic datasets do <strong>not</strong> make a model production-ready.
+                    </p>
+                </div>
+            </header>
+
+            {% if ml_overview.comparison_charts %}
+                <div class="analytics-grid">
+                    {% for chart in ml_overview.comparison_charts %}
+                        <article class="analytics-card">
+                            <header class="analytics-card-header">
+                                <div>
+                                    <h3>{{ chart.metric_label }} — Holdout comparison ({{ chart.unit }})</h3>
+                                    <p>
+                                        Model {{ chart.prediction.algorithm_label }} · v{{ chart.prediction.model_version }} ·
+                                        Train: {{ chart.prediction.evaluation.train_sample_count }} ·
+                                        Holdout: {{ chart.prediction.evaluation.test_sample_count }}
+                                    </p>
+                                </div>
+                            </header>
+                            {{ chart.payload|json_script:chart.data_id }}
+                            <div
+                                class="analytics-plot"
+                                id="{{ chart.chart_id }}"
+                                data-chart-data-id="{{ chart.data_id }}"
+                                role="img"
+                                aria-label="{{ chart.metric_label }} actual versus predicted holdout comparison in {{ chart.unit }}"
+                            ></div>
+                            {% if chart.prediction.evaluation.baseline_comparison %}
+                                <div class="ml-prediction-table-wrap">
+                                    <table class="comparison-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Model / Baseline</th>
+                                                <th>MAE ({{ chart.unit }})</th>
+                                                <th>RMSE ({{ chart.unit }})</th>
+                                                <th>vs. Trained model</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for row in chart.prediction.evaluation.baseline_comparison %}
+                                                <tr>
+                                                    <td><strong>{{ row.name }}</strong></td>
+                                                    <td>{{ row.mae }}</td>
+                                                    <td>{{ row.rmse }}</td>
+                                                    <td>
+                                                        {% if row.is_model %}
+                                                            <span class="ml-subtext">Reference model</span>
+                                                        {% elif row.outperformed_by_model %}
+                                                            <span class="ml-badge ml-badge-ready">
+                                                                Model better{% if row.mae_improvement_pct != None %} ({{ row.mae_improvement_pct }}%){% endif %}
+                                                            </span>
+                                                        {% else %}
+                                                            <span class="ml-badge ml-badge-insufficient">Baseline equal/better</span>
+                                                        {% endif %}
+                                                    </td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% endif %}
+                            {% if chart.prediction.evaluation.small_dataset_note %}
+                                <p class="ml-subtext">{{ chart.prediction.evaluation.small_dataset_note }}</p>
+                            {% endif %}
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="analytics-empty" role="status">
+                    <h3>No chronological holdout comparisons yet</h3>
+                    <p>Train at least one eligible regression model to compare actual holdout observations against experimental predictions and persistence/mean baselines.</p>
+                </div>
+            {% endif %}
+        </section>
+
+        <section class="insights-section" aria-labelledby="ml-lifecycle-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Private owner-scoped registry</p>
+                    <h2 id="ml-lifecycle-title">Model version history &amp; lifecycle management</h2>
+                    <p>
+                        Manage verified model versions safely. Roll back to a previously verified version or retire an active model without deleting its audit history.
+                    </p>
+                </div>
+            </header>
+
+            {% if ml_overview.lifecycle_records %}
+                <div class="ml-lifecycle-grid">
+                    {% for record in ml_overview.lifecycle_records %}
+                        <article class="insight-card">
+                            <header class="ml-lifecycle-header">
+                                <div>
+                                    <h3>{{ record.metric_label }} · {{ record.algorithm_label }}</h3>
+                                    <p class="ml-subtext">
+                                        Unit: {{ record.unit }} ·
+                                        Active: {% if record.active_version %}<code>{{ record.active_version }}</code>{% else %}None{% endif %}
+                                        {% if record.training_in_progress %} · <span class="ml-badge ml-badge-partial">Training in progress</span>{% endif %}
+                                    </p>
+                                </div>
+                            </header>
+
+                            {% if record.versions %}
+                                <div class="ml-table-wrap">
+                                    <table class="comparison-table ml-version-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Version</th>
+                                                <th>Lifecycle</th>
+                                                <th>Created</th>
+                                                <th>Holdout MAE</th>
+                                                <th>Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for ver in record.versions %}
+                                                <tr>
+                                                    <td>
+                                                        <code>{{ ver.version_id }}</code>
+                                                        {% if not ver.compatible %}
+                                                            <small class="ml-subtext ml-warn-text">Incompatible</small>
+                                                        {% elif not ver.integrity_ok %}
+                                                            <small class="ml-subtext ml-warn-text">Integrity issue</small>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td>
+                                                        {% if ver.lifecycle_status == 'active' %}
+                                                            <span class="ml-badge ml-badge-ready">Active</span>
+                                                        {% elif ver.lifecycle_status == 'retired' %}
+                                                            <span class="ml-badge ml-badge-retired">Retired</span>
+                                                            {% if ver.retirement_reason %}<small class="ml-subtext">{{ ver.retirement_reason }}</small>{% endif %}
+                                                        {% else %}
+                                                            <span class="ml-badge ml-badge-partial">Verified</span>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td><small class="ml-subtext">{{ ver.created_at|slice:":19" }}</small></td>
+                                                    <td>
+                                                        {% if ver.evaluation_summary and ver.evaluation_summary.mae != None %}
+                                                            {{ ver.evaluation_summary.mae }} {{ record.unit }}
+                                                        {% else %}
+                                                            <span class="ml-subtext">—</span>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td class="ml-actions-cell">
+                                                        {% if ver.can_rollback %}
+                                                            <form method="post" action="{% url 'ml_engine:rollback' %}" class="ml-action-form">
+                                                                {% csrf_token %}
+                                                                <input type="hidden" name="metric_key" value="{{ record.metric_key }}">
+                                                                <input type="hidden" name="algorithm" value="{{ record.algorithm }}">
+                                                                <input type="hidden" name="version_id" value="{{ ver.version_id }}">
+                                                                <button type="submit" class="secondary-button ml-mini-btn">Rollback</button>
+                                                            </form>
+                                                        {% endif %}
+                                                        {% if ver.can_retire %}
+                                                            <form method="post" action="{% url 'ml_engine:retire' %}" class="ml-action-form">
+                                                                {% csrf_token %}
+                                                                <input type="hidden" name="metric_key" value="{{ record.metric_key }}">
+                                                                <input type="hidden" name="algorithm" value="{{ record.algorithm }}">
+                                                                <input type="hidden" name="version_id" value="{{ ver.version_id }}">
+                                                                <input type="hidden" name="reason" value="Retired from ML dashboard.">
+                                                                <button type="submit" class="secondary-button ml-mini-btn ml-btn-danger">Retire</button>
+                                                            </form>
+                                                        {% endif %}
+                                                    </td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% endif %}
+
+                            {% if record.failed_attempts %}
+                                <div class="ml-failed-box">
+                                    <h4>Recent failed / interrupted training attempts</h4>
+                                    <ul>
+                                        {% for fail in record.failed_attempts %}
+                                            <li>
+                                                <span class="ml-badge ml-badge-outlier">{{ fail.status }}</span>
+                                                <small>{{ fail.failed_at|slice:":19" }}</small>
+                                                <p>{{ fail.reason }}</p>
+                                            </li>
+                                        {% endfor %}
+                                    </ul>
+                                </div>
+                            {% endif %}
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="analytics-empty" role="status">
+                    <h3>No saved model versions yet</h3>
+                    <p>Train an eligible model above to populate version history, rollback targets, and lifecycle monitoring.</p>
+                </div>
+            {% endif %}
+        </section>
+
+        <section class="insights-section" aria-labelledby="ml-anomalies-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Isolation Forest monitoring</p>
+                    <h2 id="ml-anomalies-title">Statistical anomaly detection &amp; history</h2>
+                    <p>{{ ml_overview.anomaly_disclaimer }}</p>
+                </div>
+            </header>
+
+            <div class="comparison-cards-grid">
+                {% for item in ml_overview.metrics %}
+                    <article class="insight-card">
+                        <h3>{{ item.label }} ({{ item.unit }})</h3>
+                        {% if item.anomaly.available %}
+                            <p class="comparison-meta-row">
+                                Observations: <strong>{{ item.anomaly.observation_count }}</strong> ·
+                                Median baseline: <strong>{{ item.anomaly.median_baseline }} {{ item.unit }}</strong> ·
+                                IQR: <strong>{{ item.anomaly.iqr }} {{ item.unit }}</strong> ·
+                                Outliers flagged: <strong>{{ item.anomaly.anomaly_count }}</strong>
+                            </p>
+                            {% if item.anomaly.freshness and item.anomaly.freshness.is_stale %}
+                                <p class="ml-subtext ml-warn-text">{{ item.anomaly.freshness.note }}</p>
+                            {% endif %}
+                            {% if item.anomaly.observations %}
+                                <ul class="ml-anomaly-list">
+                                    {% for obs in item.anomaly.observations %}
+                                        <li>
+                                            <span class="ml-badge ml-badge-outlier">{{ obs.label }}</span>
+                                            <strong>{{ obs.value }} {{ obs.unit }}</strong>
+                                            <small>{{ obs.recorded_at }}</small>
+                                            <p>{{ obs.explanation }}</p>
+                                        </li>
+                                    {% endfor %}
+                                </ul>
+                            {% else %}
+                                <p class="insight-empty">No statistical outliers detected in your recorded history.</p>
+                            {% endif %}
+                        {% else %}
+                            <p class="insight-empty">{{ item.anomaly.message }}</p>
+                        {% endif %}
+
+                        {% if item.anomaly.history %}
+                            <details class="ml-history-details">
+                                <summary>Owner-scoped anomaly history ({{ item.anomaly.history_count }} record(s))</summary>
+                                <ul class="ml-anomaly-history-list">
+                                    {% for entry in item.anomaly.history|slice:":10" %}
+                                        <li>
+                                            <strong>{{ entry.value }} {{ entry.unit }}</strong>
+                                            <small>
+                                                Observed {{ entry.recorded_at|slice:":16" }} ·
+                                                Median {{ entry.median_baseline }} ·
+                                                Score {{ entry.anomaly_score }} ·
+                                                v{{ entry.model_version }}
+                                            </small>
+                                        </li>
+                                    {% endfor %}
+                                </ul>
+                            </details>
+                        {% endif %}
+                    </article>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section class="insight-card ml-limitations-box" aria-labelledby="ml-limitations-title">
+            <h2 id="ml-limitations-title">Model limitations &amp; safety boundaries</h2>
+            <ul>
+                {% for note in ml_overview.limitations %}
+                    <li>{{ note }}</li>
+                {% endfor %}
+            </ul>
+        </section>
+    </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+    <script src="{% static 'plotly.min.js' %}" defer></script>
+    <script src="{% static 'js/analytics_dashboard.js' %}" defer></script>
+{% endblock %}

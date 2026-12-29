@@ -1,0 +1,327 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Personalized Insights | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="dashboard-shell">
+    <aside class="dashboard-sidebar">
+        <div class="brand brand-dashboard">
+            <span class="brand-mark" aria-hidden="true">H</span>
+            <span>HealthIQ</span>
+        </div>
+        <nav aria-label="Dashboard navigation">
+            <a href="{% url 'accounts:dashboard' %}">Overview</a>
+            <a class="nav-active" href="{% url 'ai_engine:dashboard' %}">Insights</a>
+            <a href="{% url 'ml_engine:dashboard' %}">ML Analytics</a>
+            <a href="{% url 'health_profiles:detail' %}">Health profile</a>
+            <a href="{% url 'health_records:list' %}">Health records</a>
+            <a href="{% url 'report_analyzer:list' %}">Health reports</a>
+            <a href="{% url 'accounts:profile' %}">Profile</a>
+            <a href="{% url 'accounts:account-settings' %}">Account settings</a>
+        </nav>
+        <form method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}
+            <button class="logout-button" type="submit">Sign out</button>
+        </form>
+    </aside>
+
+    <div class="dashboard-content">
+        <header class="dashboard-header">
+            <div>
+                <p class="eyebrow">Explainable Local Intelligence</p>
+                <h1>Personalized Health Insights</h1>
+            </div>
+            <button
+                type="button"
+                class="theme-toggle-button"
+                data-theme-toggle
+                aria-pressed="false"
+                aria-label="Switch to dark mode"
+            >
+                <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                </svg>
+                <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+                <span data-theme-label>Light</span>
+            </button>
+        </header>
+
+        <div class="ml-disclaimer-banner" role="note">
+            <strong>Informational statistical insights only:</strong>
+            {{ insights_bundle.disclaimer }}
+        </div>
+
+        <div class="dashboard-grid ml-kpi-grid">
+            <article class="metric-card">
+                <p>Active insights</p>
+                <strong>{{ status_counts.active }}</strong>
+                <span>Prioritized for review</span>
+            </article>
+            <article class="metric-card">
+                <p>Reviewed</p>
+                <strong>{{ status_counts.reviewed }}</strong>
+                <span>Marked reviewed by you</span>
+            </article>
+            <article class="metric-card">
+                <p>Dismissed</p>
+                <strong>{{ status_counts.dismissed }}</strong>
+                <span>Kept in private history</span>
+            </article>
+            <article class="metric-card">
+                <p>Metric correlations</p>
+                <strong>{{ insights_bundle.correlations.available_pair_count }}</strong>
+                <span>Pairs meeting minimum shared days</span>
+            </article>
+        </div>
+
+        <section class="insight-card pi-filter-card" aria-label="Filter insight history">
+            <h2>Filter insight history</h2>
+            <form method="get" action="{% url 'ai_engine:dashboard' %}" class="pi-filter-form">
+                <div class="form-group">
+                    <label for="id_metric_key">Metric</label>
+                    <select id="id_metric_key" name="metric_key">
+                        <option value="">All metrics</option>
+                        {% for m_key, m_label in available_metrics %}
+                            <option value="{{ m_key }}"{% if selected_metric == m_key %} selected{% endif %}>{{ m_label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="id_category">Category</label>
+                    {{ filter_form.category }}
+                </div>
+                <div class="form-group">
+                    <label for="id_status">Status</label>
+                    {{ filter_form.status }}
+                </div>
+                <div class="pi-filter-actions">
+                    <button class="primary-button compact-button" type="submit">Apply filters</button>
+                    <a class="secondary-button" href="{% url 'ai_engine:dashboard' %}">Reset</a>
+                </div>
+            </form>
+        </section>
+
+        <section class="insights-section" aria-labelledby="pi-history-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Owner-scoped history</p>
+                    <h2 id="pi-history-title">Prioritized insights &amp; evidence</h2>
+                    <p>Ordered transparently by statistical deviation, classification, data sufficiency, recency, consistency, and repeated observations — never medical-risk scores.</p>
+                </div>
+            </header>
+
+            {% if history_entries %}
+                <div class="pi-cards-list">
+                    {% for entry in history_entries %}
+                        {% with item=entry.record %}
+                        <article class="insight-card pi-card pi-card-{{ item.classification }}">
+                            <header class="pi-card-header">
+                                <div>
+                                    <div class="pi-badge-row">
+                                        <span class="pi-badge pi-badge-{{ item.classification }}">{{ item.get_classification_display }}</span>
+                                        <span class="pi-badge pi-badge-neutral">{{ item.get_category_display }}</span>
+                                        {% if item.category == 'prediction' %}
+                                            <span class="ml-badge ml-badge-experimental">Experimental estimate</span>
+                                        {% else %}
+                                            <span class="pi-badge pi-badge-observed">Statistical observation</span>
+                                        {% endif %}
+                                        {% if item.deviation_severity != 'none' %}
+                                            <span class="pi-badge pi-badge-neutral">Deviation: {{ item.deviation_severity }}</span>
+                                        {% endif %}
+                                        <span class="pi-badge pi-badge-status-{{ item.status }}">{{ item.get_status_display }}</span>
+                                    </div>
+                                    <h3>{{ item.title }}</h3>
+                                    <p class="ml-subtext">
+                                        {{ item.metric_label }}{% if item.unit %} ({{ item.unit }}){% endif %} ·
+                                        Period: {{ item.observation_period_label|default:"Unspecified" }} ·
+                                        Generated: {{ item.generated_at|date:"Y-m-d H:i" }} UTC ·
+                                        Rank score: {{ item.priority_score }} ·
+                                        Seen: {{ item.occurrence_count }}×
+                                    </p>
+                                </div>
+                                <div class="pi-action-group">
+                                    {% if item.status != 'reviewed' %}
+                                        <form method="post" action="{% url 'ai_engine:action' item.pk %}" class="ml-action-form">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="action" value="review">
+                                            <button type="submit" class="secondary-button ml-mini-btn">Mark reviewed</button>
+                                        </form>
+                                    {% endif %}
+                                    {% if item.status != 'dismissed' %}
+                                        <form method="post" action="{% url 'ai_engine:action' item.pk %}" class="ml-action-form">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="action" value="dismiss">
+                                            <button type="submit" class="secondary-button ml-mini-btn">Dismiss</button>
+                                        </form>
+                                    {% endif %}
+                                    {% if item.status != 'active' %}
+                                        <form method="post" action="{% url 'ai_engine:action' item.pk %}" class="ml-action-form">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="action" value="reopen">
+                                            <button type="submit" class="secondary-button ml-mini-btn">Reopen</button>
+                                        </form>
+                                    {% endif %}
+                                </div>
+                            </header>
+
+                            <p class="pi-explanation">{{ item.explanation }}</p>
+
+                            <details class="ml-history-details">
+                                <summary>Supporting statistical evidence &amp; limitations</summary>
+                                <dl class="trend-stat-grid pi-evidence-grid">
+                                    {% if entry.evidence.previous_baseline != None %}
+                                        <div>
+                                            <dt>Baseline</dt>
+                                            <dd>{{ entry.evidence.previous_baseline }}{% if item.unit %} {{ item.unit }}{% endif %}</dd>
+                                        </div>
+                                    {% endif %}
+                                    {% if entry.evidence.current_value != None %}
+                                        <div>
+                                            <dt>Current / estimate</dt>
+                                            <dd>{{ entry.evidence.current_value }}{% if item.unit %} {{ item.unit }}{% endif %}</dd>
+                                        </div>
+                                    {% endif %}
+                                    {% if entry.evidence.absolute_difference != None %}
+                                        <div>
+                                            <dt>Absolute difference</dt>
+                                            <dd>{{ entry.evidence.absolute_difference }}{% if item.unit %} {{ item.unit }}{% endif %}</dd>
+                                        </div>
+                                    {% endif %}
+                                    {% if entry.evidence.percentage_difference != None %}
+                                        <div>
+                                            <dt>Percentage difference</dt>
+                                            <dd>{{ entry.evidence.percentage_difference }}%</dd>
+                                        </div>
+                                    {% endif %}
+                                    {% if entry.evidence.supporting_observations != None %}
+                                        <div>
+                                            <dt>Supporting observations</dt>
+                                            <dd>{{ entry.evidence.supporting_observations }}</dd>
+                                        </div>
+                                    {% endif %}
+                                    {% if entry.evidence.method %}
+                                        <div>
+                                            <dt>Method</dt>
+                                            <dd>{{ entry.evidence.method }}</dd>
+                                        </div>
+                                    {% endif %}
+                                    {% if entry.model_version %}
+                                        <div>
+                                            <dt>Model version</dt>
+                                            <dd><code>{{ entry.model_version }}</code></dd>
+                                        </div>
+                                    {% endif %}
+                                </dl>
+                                {% if item.limitations %}
+                                    <ul class="pi-limitations-list">
+                                        {% for note in item.limitations %}
+                                            <li>{{ note }}</li>
+                                        {% endfor %}
+                                    </ul>
+                                {% endif %}
+                            </details>
+                        </article>
+                        {% endwith %}
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="analytics-empty" role="status">
+                    <h3>No matching insights yet</h3>
+                    <p>Add more health records or clear the filters above to review generated statistical observations.</p>
+                </div>
+            {% endif %}
+        </section>
+
+        <section class="insights-section" aria-labelledby="pi-periods-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Historical period comparison</p>
+                    <h2 id="pi-periods-title">Weekly &amp; monthly comparisons</h2>
+                    <p>{{ insights_bundle.period_comparisons.disclaimer }}</p>
+                </div>
+            </header>
+
+            <div class="comparison-cards-grid">
+                {% for window in insights_bundle.period_comparisons.windows.values %}
+                    <article class="insight-card">
+                        <h3>{{ window.window_label }}</h3>
+                        <p class="ml-subtext">
+                            Prior: {{ window.previous_period.start_date }} to {{ window.previous_period.end_date }} ·
+                            Current: {{ window.current_period.start_date }} to {{ window.current_period.end_date }}
+                        </p>
+                        <ul class="pi-compact-list">
+                            {% for m in window.metrics %}
+                                {% if m.status != 'no_data' %}
+                                    <li>
+                                        <strong>{{ m.label }} ({{ m.unit }})</strong>
+                                        <p>{{ m.narrative }}</p>
+                                        {% for w in m.warnings %}
+                                            <small class="ml-subtext ml-warn-text">{{ w }}</small>
+                                        {% endfor %}
+                                    </li>
+                                {% endif %}
+                            {% endfor %}
+                            {% if window.comparable_count == 0 %}
+                                <li class="insight-empty">No metric had observations in both comparison windows yet.</li>
+                            {% endif %}
+                        </ul>
+                    </article>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section class="insights-section" aria-labelledby="pi-corr-title">
+            <header class="insights-header">
+                <div>
+                    <p class="eyebrow">Daily aggregated analysis</p>
+                    <h2 id="pi-corr-title">Metric correlation summary</h2>
+                    <p>{{ insights_bundle.correlation_disclaimer }}</p>
+                </div>
+            </header>
+
+            {% if insights_bundle.correlations.available_correlations %}
+                <div class="ml-table-wrap">
+                    <table class="comparison-table">
+                        <thead>
+                            <tr>
+                                <th>Metric pair</th>
+                                <th>Shared days</th>
+                                <th>Pearson r</th>
+                                <th>Spearman ρ</th>
+                                <th>Strength</th>
+                                <th>Notes</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for pair in insights_bundle.correlations.available_correlations %}
+                                <tr>
+                                    <td><strong>{{ pair.metric_a_label }}</strong> ↔ <strong>{{ pair.metric_b_label }}</strong></td>
+                                    <td>{{ pair.sample_size }}</td>
+                                    <td>{% if pair.pearson_r != None %}{{ pair.pearson_r }}{% else %}N/A{% endif %}</td>
+                                    <td>{% if pair.spearman_rho != None %}{{ pair.spearman_rho }}{% else %}N/A{% endif %}</td>
+                                    <td>{{ pair.strength|title }} ({{ pair.direction }})</td>
+                                    <td>
+                                        <span class="ml-subtext">{{ pair.summary }}</span>
+                                        {% for w in pair.warnings %}
+                                            <small class="ml-subtext ml-warn-text">{{ w }}</small>
+                                        {% endfor %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <div class="analytics-empty" role="status">
+                    <h3>Insufficient overlapping data for correlation analysis</h3>
+                    <p>Record at least {{ insights_bundle.correlations.minimum_samples }} shared calendar days across two supported metrics with non-constant values to calculate Pearson and Spearman correlations.</p>
+                </div>
+            {% endif %}
+        </section>
+    </div>
+</section>
+{% endblock %}

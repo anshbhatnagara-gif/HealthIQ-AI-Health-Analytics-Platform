@@ -1269,6 +1269,10 @@ body {
     color: #b54708;
 }
 
+.status-unavailable {
+    color: var(--healthiq-muted);
+}
+
 .settings-section {
     border-top: 1px solid var(--healthiq-border);
     margin-top: 24px;
@@ -1792,4 +1796,485 @@ body {
     .record-detail-card {
         padding: 22px 18px;
     }
+
+    .ml-controls-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.ml-disclaimer-banner {
+    border: 1px solid var(--healthiq-warning-border);
+    border-radius: 14px;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    background: var(--healthiq-warning-bg);
+    color: var(--healthiq-warning-fg);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.ml-section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.ml-controls-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-bottom: 24px;
+}
+
+.ml-inline-form select,
+.ml-inline-form input[type="number"] {
+    width: 100%;
+    height: 44px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 0 12px;
+    color: var(--healthiq-ink);
+    background: var(--healthiq-input-bg);
+}
+
+.ml-table-wrap,
+.ml-prediction-table-wrap {
+    overflow-x: auto;
+    margin-top: 12px;
+}
+
+.ml-subtext {
+    display: block;
+    color: var(--healthiq-muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.ml-badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.ml-badge-ready {
+    background: var(--healthiq-badge-dec-bg);
+    color: var(--healthiq-badge-dec-fg);
+}
+
+.ml-badge-partial {
+    background: var(--healthiq-badge-inc-bg);
+    color: var(--healthiq-badge-inc-fg);
+}
+
+.ml-badge-insufficient {
+    background: var(--healthiq-badge-insuff-bg);
+    color: var(--healthiq-badge-insuff-fg);
+}
+
+.ml-badge-experimental {
+    background: var(--healthiq-warning-bg);
+    color: var(--healthiq-warning-fg);
+    border: 1px solid var(--healthiq-warning-border);
+}
+
+.ml-badge-outlier {
+    background: var(--healthiq-error-bg);
+    color: var(--healthiq-error);
+}
+
+.ml-anomaly-list {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+}
+
+.ml-anomaly-list li {
+    border: 1px solid var(--healthiq-border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    background: var(--healthiq-surface-subtle);
+}
+
+.ml-anomaly-list li p {
+    margin: 6px 0 0;
+    color: var(--healthiq-muted);
+    font-size: 14px;
+}
+
+.ml-limitations-box {
+    margin-top: 20px;
+}
+
+.ml-limitations-box ul {
+    margin: 10px 0 0;
+    padding-left: 20px;
+    color: var(--healthiq-muted);
+    display: grid;
+    gap: 6px;
+}
+
+:root[data-theme="dark"] .ml-inline-form select,
+:root[data-theme="dark"] .ml-inline-form input[type="number"] {
+    background: var(--healthiq-input-bg);
+    color: var(--healthiq-ink);
+    border-color: var(--healthiq-border);
+}
+
+:root[data-theme="dark"] .ml-anomaly-list li {
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-ink);
+}
+
+/* Phase 10 — Advanced ML Reliability, Lifecycle & Monitoring */
+.ml-banner-sub {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px;
+    opacity: 0.92;
+}
+
+.ml-kpi-grid {
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+}
+
+.ml-badge-stale {
+    margin-top: 4px;
+    background: var(--healthiq-warning-bg);
+    color: var(--healthiq-warning-fg);
+    border: 1px solid var(--healthiq-warning-border);
+}
+
+.ml-badge-retired {
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-muted);
+    border: 1px solid var(--healthiq-border);
+}
+
+.ml-warn-text {
+    color: var(--healthiq-warning-fg);
+    font-weight: 600;
+}
+
+.ml-empty-reasons {
+    margin: 12px 0 0;
+    padding-left: 20px;
+    text-align: left;
+    display: grid;
+    gap: 6px;
+    color: var(--healthiq-muted);
+    font-size: 14px;
+}
+
+.ml-lifecycle-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+}
+
+.ml-lifecycle-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.ml-version-table code {
+    font-size: 12px;
+    word-break: break-all;
+}
+
+.ml-actions-cell {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+
+.ml-action-form {
+    display: inline;
+    margin: 0;
+}
+
+.ml-mini-btn {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 8px;
+}
+
+.ml-btn-danger {
+    color: var(--healthiq-error);
+    border-color: var(--healthiq-error);
+}
+
+.ml-failed-box {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 12px;
+    background: var(--healthiq-surface-subtle);
+}
+
+.ml-failed-box h4 {
+    margin: 0 0 8px;
+    font-size: 13px;
+}
+
+.ml-failed-box ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+
+.ml-failed-box li p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--healthiq-muted);
+}
+
+.ml-history-details {
+    margin-top: 12px;
+    border-top: 1px solid var(--healthiq-border);
+    padding-top: 10px;
+}
+
+.ml-history-details summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--healthiq-ink);
+}
+
+.ml-anomaly-history-list {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+
+.ml-anomaly-history-list li {
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    background: var(--healthiq-surface-subtle);
+    font-size: 13px;
+}
+
+.ml-anomaly-history-list small {
+    display: block;
+    color: var(--healthiq-muted);
+    font-size: 12px;
+    margin-top: 2px;
+}
+
+@media (max-width: 720px) {
+    .ml-actions-cell {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .ml-mini-btn {
+        width: 100%;
+    }
+}
+
+:root[data-theme="dark"] .ml-failed-box,
+:root[data-theme="dark"] .ml-anomaly-history-list li {
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-ink);
+    border-color: var(--healthiq-border);
+}
+
+/* Phase 11 — Intelligent Health Insights, Personalization & Explainability */
+.pi-filter-card {
+    margin-bottom: 20px;
+}
+
+.pi-filter-form {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: 12px;
+    align-items: end;
+    margin-top: 12px;
+}
+
+.pi-filter-form select {
+    width: 100%;
+    height: 42px;
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 0 12px;
+    color: var(--healthiq-ink);
+    background: var(--healthiq-input-bg);
+}
+
+.pi-filter-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.pi-cards-list {
+    display: grid;
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.pi-card {
+    border-left: 4px solid var(--healthiq-border);
+}
+
+.pi-card-statistical_outlier {
+    border-left-color: var(--healthiq-error);
+}
+
+.pi-card-significant_change {
+    border-left-color: var(--healthiq-warning-fg);
+}
+
+.pi-card-uncertain_pattern {
+    border-left-color: #2878a8;
+}
+
+.pi-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.pi-card-header h3 {
+    margin: 8px 0 4px;
+}
+
+.pi-badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pi-badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.pi-badge-ordinary_observation,
+.pi-badge-observed {
+    background: var(--healthiq-badge-dec-bg);
+    color: var(--healthiq-badge-dec-fg);
+}
+
+.pi-badge-statistical_outlier {
+    background: var(--healthiq-error-bg);
+    color: var(--healthiq-error);
+}
+
+.pi-badge-significant_change {
+    background: var(--healthiq-warning-bg);
+    color: var(--healthiq-warning-fg);
+    border: 1px solid var(--healthiq-warning-border);
+}
+
+.pi-badge-uncertain_pattern {
+    background: var(--healthiq-badge-inc-bg);
+    color: var(--healthiq-badge-inc-fg);
+}
+
+.pi-badge-insufficient_data,
+.pi-badge-neutral {
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-muted);
+    border: 1px solid var(--healthiq-border);
+}
+
+.pi-badge-status-reviewed {
+    background: var(--healthiq-badge-dec-bg);
+    color: var(--healthiq-badge-dec-fg);
+}
+
+.pi-badge-status-dismissed {
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-muted);
+}
+
+.pi-badge-status-active {
+    background: var(--healthiq-badge-inc-bg);
+    color: var(--healthiq-badge-inc-fg);
+}
+
+.pi-explanation {
+    margin: 10px 0 4px;
+    line-height: 1.55;
+    color: var(--healthiq-ink);
+}
+
+.pi-action-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pi-evidence-grid {
+    margin-top: 10px;
+}
+
+.pi-limitations-list {
+    margin: 10px 0 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--healthiq-muted);
+    display: grid;
+    gap: 4px;
+}
+
+.pi-compact-list {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+}
+
+.pi-compact-list li {
+    border: 1px solid var(--healthiq-border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: var(--healthiq-surface-subtle);
+}
+
+.pi-compact-list li p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--healthiq-muted);
+}
+
+@media (max-width: 900px) {
+    .pi-filter-form {
+        grid-template-columns: 1fr;
+    }
+}
+
+:root[data-theme="dark"] .pi-filter-form select,
+:root[data-theme="dark"] .pi-compact-list li {
+    background: var(--healthiq-surface-subtle);
+    color: var(--healthiq-ink);
+    border-color: var(--healthiq-border);
 }

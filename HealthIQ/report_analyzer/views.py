@@ -161,6 +161,16 @@ def _build_detail_context(report: HealthReport, *, review_form=None) -> dict[str
         display_rows.append(
             {
                 **row,
+                'test_name': row.get('test_name'),
+                'value': row.get('value'),
+                'unit': row.get('unit'),
+                'reference_range': row.get('reference_range'),
+                'flag': row.get('flag'),
+                'report_date': row.get('report_date'),
+                'confidence': row.get('confidence'),
+                'uncertainty': row.get('uncertainty') or '',
+                'duplicate_warning': row.get('duplicate_warning') or '',
+                'conflict_warning': row.get('conflict_warning') or '',
                 'index': index,
                 'status_display': _status_display_label(str(row.get('review_status') or '')),
                 'quality_display': str(

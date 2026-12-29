@@ -12,6 +12,8 @@
         </div>
         <nav aria-label="Dashboard navigation">
             <a class="nav-active" href="{% url 'accounts:dashboard' %}">Overview</a>
+            <a href="{% url 'ai_engine:dashboard' %}">Insights</a>
+            <a href="{% url 'ml_engine:dashboard' %}">ML Analytics</a>
             <a href="{% url 'health_profiles:detail' %}">Health profile</a>
             <a href="{% url 'health_records:list' %}">Health records</a>
             <a href="{% url 'report_analyzer:list' %}">Health reports</a>
@@ -61,7 +63,7 @@
             </article>
             <article class="metric-card">
                 <p>Account status</p>
-                <strong>{% if user.emailaddress_set.first.verified %}Verified{% else %}Verification pending{% endif %}</strong>
+                <strong>{{ account_status_label|default:"Unavailable" }}</strong>
                 <span>Email security status</span>
             </article>
         </div>
@@ -556,6 +558,207 @@
                     </article>
                 {% endfor %}
             </section>
+
+            {% if ml_overview %}
+                <section class="insights-section ml-dashboard-section" aria-labelledby="dashboard-ml-title">
+                    <header class="insights-header ml-section-header">
+                        <div>
+                            <p class="eyebrow">Experimental Machine Learning</p>
+                            <h2 id="dashboard-ml-title">Local ML status, forecasts &amp; outlier summary</h2>
+                            <p>{{ ml_overview.prediction_disclaimer }}</p>
+                        </div>
+                        <a class="primary-button compact-button" href="{% url 'ml_engine:dashboard' %}">Open ML workspace</a>
+                    </header>
+
+                    <div class="ml-table-wrap">
+                        <table class="comparison-table ml-eval-table">
+                            <thead>
+                                <tr>
+                                    <th>Metric</th>
+                                    <th>Observations</th>
+                                    <th>Dataset sufficiency</th>
+                                    <th>Model &amp; evaluation status</th>
+                                    <th>Outliers</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for item in ml_overview.metrics %}
+                                    <tr>
+                                        <td><strong>{{ item.label }}</strong> <small class="ml-subtext">({{ item.unit }})</small></td>
+                                        <td>{{ item.observation_count }}</td>
+                                        <td>
+                                            {% if item.sufficiency.random_forest.sufficient %}
+                                                <span class="ml-badge ml-badge-ready">Linear + RF + Outlier ready</span>
+                                            {% elif item.sufficiency.linear_regression.sufficient %}
+                                                <span class="ml-badge ml-badge-partial">Linear + Outlier ready</span>
+                                            {% else %}
+                                                <span class="ml-badge ml-badge-insufficient">Need {{ item.sufficiency.linear_regression.missing }} more</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if item.active_evaluation %}
+                                                <strong>{{ item.active_algorithm_label }}</strong>
+                                                <small class="ml-subtext">MAE {{ item.active_evaluation.mae }} {{ item.unit }} · {{ item.active_evaluation.readiness_label }}</small>
+                                            {% else %}
+                                                <span class="ml-subtext">Not trained</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if item.anomaly.available %}
+                                                {{ item.anomaly.anomaly_count }} statistical outlier(s)
+                                            {% else %}
+                                                <span class="ml-subtext">Insufficient data</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {% if ml_overview.prediction_charts %}
+                        <div class="analytics-grid">
+                            {% for chart in ml_overview.prediction_charts %}
+                                <article class="analytics-card">
+                                    <header class="analytics-card-header">
+                                        <div>
+                                            <h3>{{ chart.metric_label }} ({{ chart.unit }})</h3>
+                                            <p><span class="ml-badge ml-badge-experimental">Experimental estimate</span> v{{ chart.prediction.model_version }}</p>
+                                        </div>
+                                    </header>
+                                    {{ chart.payload|json_script:chart.data_id }}
+                                    <div
+                                        class="analytics-plot"
+                                        id="dash-{{ chart.chart_id }}"
+                                        data-chart-data-id="{{ chart.data_id }}"
+                                        role="img"
+                                        aria-label="{{ chart.metric_label }} historical versus experimental forecast in {{ chart.unit }}"
+                                    ></div>
+                                </article>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+
+                    {% if ml_overview.anomaly_highlights %}
+                        <article class="insight-card">
+                            <h3>Statistical anomaly observations</h3>
+                            <p class="insight-help">{{ ml_overview.anomaly_disclaimer }}</p>
+                            <ul class="ml-anomaly-list">
+                                {% for group in ml_overview.anomaly_highlights %}
+                                    {% for obs in group.observations %}
+                                        <li>
+                                            <span class="ml-badge ml-badge-outlier">{{ group.metric_label }} · {{ obs.label }}</span>
+                                            <strong>{{ obs.value }} {{ obs.unit }}</strong>
+                                            <p>{{ obs.explanation }}</p>
+                                        </li>
+                                    {% endfor %}
+                                {% endfor %}
+                            </ul>
+                        </article>
+                    {% endif %}
+
+                    <div class="insight-card ml-limitations-box">
+                        <h3>Model limitations</h3>
+                        <ul>
+                            {% for note in ml_overview.limitations %}
+                                <li>{{ note }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                </section>
+            {% endif %}
+
+            {% if personalized_insights %}
+                <section class="insights-section" aria-labelledby="pi-dashboard-title">
+                    <header class="insights-header ml-section-header">
+                        <div>
+                            <p class="eyebrow">Intelligent explainable analytics</p>
+                            <h2 id="pi-dashboard-title">Personalized health insights</h2>
+                            <p>{{ personalized_insights.disclaimer }}</p>
+                        </div>
+                        <a class="secondary-button" href="{% url 'ai_engine:dashboard' %}">Open insights workspace</a>
+                    </header>
+
+                    {% if personalized_insights.top_insights %}
+                        <div class="pi-cards-list">
+                            {% for item in personalized_insights.top_insights %}
+                                <article class="insight-card pi-card pi-card-{{ item.classification }}">
+                                    <header class="pi-card-header">
+                                        <div>
+                                            <div class="pi-badge-row">
+                                                <span class="pi-badge pi-badge-{{ item.classification }}">{{ item.classification_label }}</span>
+                                                <span class="pi-badge pi-badge-neutral">{{ item.category_label }}</span>
+                                                {% if item.is_experimental %}
+                                                    <span class="ml-badge ml-badge-experimental">Experimental estimate</span>
+                                                {% else %}
+                                                    <span class="pi-badge pi-badge-observed">Statistical observation</span>
+                                                {% endif %}
+                                            </div>
+                                            <h3>{{ item.title }}</h3>
+                                            <p class="ml-subtext">
+                                                {{ item.metric_label }}{% if item.unit %} ({{ item.unit }}){% endif %} ·
+                                                {{ item.observation_period_label }} ·
+                                                Supporting records: {{ item.evidence.supporting_observations }}
+                                            </p>
+                                        </div>
+                                    </header>
+                                    <p class="pi-explanation">{{ item.explanation }}</p>
+                                    <details class="ml-history-details">
+                                        <summary>View evidence &amp; reliability limitations</summary>
+                                        <dl class="trend-stat-grid pi-evidence-grid">
+                                            {% if item.evidence.previous_baseline != None %}
+                                                <div><dt>Baseline</dt><dd>{{ item.evidence.previous_baseline }}{% if item.unit %} {{ item.unit }}{% endif %}</dd></div>
+                                            {% endif %}
+                                            {% if item.evidence.current_value != None %}
+                                                <div><dt>Current / estimate</dt><dd>{{ item.evidence.current_value }}{% if item.unit %} {{ item.unit }}{% endif %}</dd></div>
+                                            {% endif %}
+                                            {% if item.evidence.absolute_difference != None %}
+                                                <div><dt>Difference</dt><dd>{{ item.evidence.absolute_difference }}{% if item.unit %} {{ item.unit }}{% endif %}</dd></div>
+                                            {% endif %}
+                                            {% if item.evidence.percentage_difference != None %}
+                                                <div><dt>% change</dt><dd>{{ item.evidence.percentage_difference }}%</dd></div>
+                                            {% endif %}
+                                            {% if item.evidence.method %}
+                                                <div><dt>Method</dt><dd>{{ item.evidence.method }}</dd></div>
+                                            {% endif %}
+                                        </dl>
+                                        {% if item.limitations %}
+                                            <ul class="pi-limitations-list">
+                                                {% for note in item.limitations %}<li>{{ note }}</li>{% endfor %}
+                                            </ul>
+                                        {% endif %}
+                                    </details>
+                                </article>
+                            {% endfor %}
+                        </div>
+                    {% else %}
+                        <div class="analytics-empty" role="status">
+                            <h3>No personalized insights generated yet</h3>
+                            <p>Log health measurements across multiple days to unlock trend, period comparison, correlation, and outlier explanations.</p>
+                        </div>
+                    {% endif %}
+
+                    {% if personalized_insights.correlations.available_correlations %}
+                        <article class="insight-card">
+                            <h3>Metric correlation summary</h3>
+                            <p class="insight-help">{{ personalized_insights.correlation_disclaimer }}</p>
+                            <ul class="pi-compact-list">
+                                {% for pair in personalized_insights.correlations.available_correlations|slice:":4" %}
+                                    <li>
+                                        <strong>{{ pair.metric_a_label }} ↔ {{ pair.metric_b_label }}</strong>
+                                        <small class="ml-subtext">
+                                            {{ pair.sample_size }} shared day(s) ·
+                                            Pearson r: {% if pair.pearson_r != None %}{{ pair.pearson_r }}{% else %}N/A{% endif %} ·
+                                            Spearman ρ: {% if pair.spearman_rho != None %}{{ pair.spearman_rho }}{% else %}N/A{% endif %}
+                                        </small>
+                                        <p>{{ pair.summary }}</p>
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        </article>
+                    {% endif %}
+                </section>
+            {% endif %}
         {% else %}
             <div class="analytics-empty analytics-filter-error" role="alert">
                 <h2>Check the date range</h2>

@@ -25,6 +25,7 @@ HealthIQ addresses this by combining:
 - **Health Profiles (`health_profiles`):** One-to-one user profile capturing date of birth, gender, height, weight, blood group, allergies, medical conditions, medications, and calculated BMI (`bmi` property) / completion flag (`is_complete`).
 - **Health Records (`health_records`):** Full CRUD for typed, unit-validated measurements — Blood Pressure (systolic/diastolic `mmHg`), Heart Rate (`BPM`), Blood Glucose (`mg/dL`), and Body Temperature (`°C` / `°F`) — enforced by both `Model.clean()` and database `CheckConstraint`s.
 - **Descriptive Analytics Dashboard (`analytics_engine`):** Date-range filtered statistics, period-over-period comparisons, recording cadence (active days, median gap days), first-vs-latest chronological summaries, and interactive Plotly charts rendered client-side.
+- **Experimental Local Machine Learning & Monitoring (`ml_engine`):** Owner-isolated, unit-separated local forecasting (`LinearRegression` baseline and `RandomForestRegressor`) and statistical outlier detection (`IsolationForest`) using `scikit-learn`, `pandas`, and `numpy`, with chronological evaluation (MAE, RMSE, R², persistence/mean baseline comparisons, actual-vs-predicted holdout charts), model version history, atomic replacement, concurrent training locks, safe rollback and retirement, freshness/compatibility checks, HMAC-verified private artifact persistence, owner-scoped minimal anomaly history, and Plotly forecast visualizations. All outputs are experimental estimates only and are not clinically validated.
 - **Multi-Format Medical Report Analyzer (`report_analyzer`):**
   - Private storage outside `MEDIA_ROOT` (`HealthIQ/private_report_uploads/`) using SHA-256 hashed user directories and UUID filenames with canonical server-assigned extensions.
   - Signature and structural validation for **PDF**, **JPG/JPEG**, **PNG**, **WEBP**, **DOCX**, and **XLSX** (blocking legacy `.doc`/`.xls`, macro-enabled `.docm`/`.xlsm`, animated WEBP, scripts, encrypted files, ZIP bombs, XXE payloads, and image decompression bombs).
@@ -34,10 +35,11 @@ HealthIQ addresses this by combining:
   - Owner-scoped editable **Extracted Lab Results** table and raw text review workflow that preserve original OCR output for traceability.
   - Attachment-only downloads with validated MIME type and `X-Content-Type-Options: nosniff`.
   - Optional, manually invoked expired-report cleanup with dry-run support, path validation, and explicit production confirmation.
-- **Curated Educational Explanations (`ai_engine`):**
+- **Curated Educational Explanations & Personalized Insights (`ai_engine`):**
   - **Phase 6.1 Glossary:** 14 curated medical terms (including `HbA1C (hemoglobin A1C)` and `Estimated average glucose (eAG)`) with authoritative NIH/MedlinePlus/CDC source links and zero invented numeric reference ranges.
   - **Phase 6.2 Health Value Explanations:** Neutral explanations of `HealthRecord` entries integrated into the record detail page.
   - **Phase 6.3 / 6.4 Report Explanations:** Consumes matched or user-reviewed structured lab rows (or extracted text fallback), surfaces OCR uncertainty warnings, skips automatic explanation of low-confidence/uncertain values, and preserves educational disclaimers and unavailable page-provenance notices.
+  - **Phase 11 Personalized Health Insights & Explainable Analytics (`/insights/`):** Local, owner-scoped intelligence layer combining descriptive trends, weekly/monthly/selected-range period comparisons (`analytics_engine/services/period_summary.py`), daily-aggregated Pearson/Spearman metric correlations (`analytics_engine/services/correlations.py`), Phase 9–10 ML predictions, and `IsolationForest` outliers into prioritized, evidence-backed observations with transparent ranking factors, owner-scoped history (`HealthInsightRecord`), filtering, and review/dismiss controls. All insights are informational statistical observations only—never medical advice or diagnosis.
 
 See [FEATURES.md](FEATURES.md) for the complete status breakdown (implemented, partial, deferred, and roadmap).
 
@@ -128,6 +130,33 @@ environment variables, migration backup, static collection, HTTPS/reverse-proxy
 configuration, health monitoring and rollback procedures. `/healthz/` performs
 only a minimal database readiness check and never exposes user or secret data.
 
+### Personalized Health Insights & Explainable Analytics (`ai_engine`, `analytics_engine`)
+
+HealthIQ includes a local, fully offline intelligence layer accessible at `/insights/` (`ai_engine:dashboard`), via JSON at `/insights/api/` (`ai_engine:api`), and summarized on `/dashboard/` without adding extra SQL queries:
+
+- **Combined Signal Sources:** Reuses `analytics_engine` trends, `compare_date_ranges()` period comparisons (weekly, monthly, and selected-range), recording cadence/consistency summaries, daily-aggregated Pearson/Spearman correlations (`scipy.stats`), Phase 9–10 `ml_engine` forecasts (explicitly marked experimental), and `IsolationForest` statistical outliers.
+- **Correlation Analysis (`analytics_engine/services/correlations.py`):** Averages repeated same-day measurements per local date before pairing, requires at least **6** overlapping calendar days, excludes constant/zero-variance series and cross-unit `°C` vs. `°F` pairs, highlights Spearman rank correlation when IQR outliers, method divergence (`>= 0.25`), or small samples (`< 15` days) are present, and never implies causation.
+- **Period Comparisons (`analytics_engine/services/period_summary.py`):** Reuses `compare_date_ranges()` to produce readable last-7-days vs. prior-7-days, month-to-date vs. previous month, and optional selected-range summaries with explicit missing-period, small-sample, and zero-baseline warnings.
+- **Transparent Prioritization & Explainability:** Ranks insights using documented statistical weights (deviation magnitude, classification category, data sufficiency, recency, historical consistency, and repeated observations—never medical-risk scores). Distinguishes `ordinary_observation`, `statistical_outlier`, `insufficient_data`, `uncertain_pattern`, and `significant_change`. Every insight exposes baseline, current value/estimate, absolute/percentage delta (when mathematically valid), supporting observation count, method, model version (where applicable), limitations, generated timestamp, and non-diagnostic disclaimer.
+- **Insight History & User Controls (`HealthInsightRecord`):** Stores only minimal aggregate statistical evidence and metadata (no raw health series, notes, or report files), deduplicated by `(user, fingerprint)`. Users can filter by metric, category, and status, inspect evidence details, and mark insights as reviewed, dismissed, or reopened via CSRF-protected `POST` actions. Account deletion cascades to remove all owner-scoped insight records.
+- **Local-Only & Informational:** Runs entirely on Python, `pandas`, `numpy`, `scipy`, `scikit-learn`, and Django with zero external AI/LLM/cloud APIs. Outputs are informational statistical summaries only and are not medical advice, diagnosis, or emergency detection.
+
+> **Migration note:** `ai_engine/migrations/0001_initial.py` creates `HealthInsightRecord`. In line with Phase 11 safety rules, it has **not** been applied to the real `db.sqlite3` database; run `python manage.py migrate` manually when ready.
+
+### Local Machine Learning & Reliability Monitoring (`ml_engine`)
+
+HealthIQ includes a local, offline `ml_engine` app built with `scikit-learn`, `pandas`, `numpy`, and `joblib` (zero external ML APIs or cloud services):
+
+- **Architecture:** Modular services separated from Django views (`dataset.py`, `features.py`, `splitting.py`, `evaluation.py`, `persistence.py`, `training.py`, `prediction.py`, `anomaly.py`, `charts.py`, `overview.py`) backed by owner-isolated private filesystem storage (`HealthIQ/private_ml_models/`).
+- **Supported Algorithms:** `LinearRegression` (with `StandardScaler`), `RandomForestRegressor` (with `StandardScaler`, `n_jobs=1`), and `IsolationForest` (with `RobustScaler`, `n_jobs=1`).
+- **Data Preparation & Leakage Prevention:** Uses only the authenticated user's records; separates incompatible units (`°C` vs. `°F`, systolic vs. diastolic); drops invalid, non-finite, or future timestamps; averages exact duplicate timestamps deterministically; excludes `notes` and personal identifiers; builds strictly causal lagged/temporal features (`shift(1)` lags); and uses chronological train/test splits with `StandardScaler` fitted exclusively on the training split.
+- **Model Lifecycle Management:** Versioned registry (`schema_version: "2.0"`) protected by cross-platform in-process and lockfile concurrency guards, atomic temp-file `fsync` + replace writes, pre-promotion artifact verification, safe replacement that keeps the prior verified model for rollback, controlled retirement (`POST /ml/models/retire/`), rollback (`POST /ml/models/rollback/`), version history API (`GET /ml/models/versions/`), and sanitized failed/interrupted training attempt logs.
+- **Training Safety & Resource Limits:** Exclusive per-`(user, metric, algorithm)` training locks prevent accidental duplicate concurrent training; stale locks from interrupted runs are recovered and recorded; local observation caps (`5,000` newest rows) and soft duration limits (`30s`) bound resource usage; failed training never replaces the previous verified active model.
+- **Minimum Data Requirements:** At least **12** cleaned chronological observations for `LinearRegression` and `IsolationForest`, and **20** for `RandomForestRegressor`. Metrics below threshold are rejected cleanly without fabricated fallback data.
+- **Evaluation, Freshness & Reliability:** Reports chronological holdout `MAE`, `RMSE`, `R²` (when `n_test >= 2` and target variance is non-zero), persistence and training-mean baseline comparisons, live holdout actual-vs-predicted charts (without storing raw datasets in model artifacts), evaluation date, train/holdout counts, model compatibility checks (feature schema, unit, estimator class, scikit-learn version), and staleness warnings (age ≥ 30 days or ≥ 5 new observations). Models are never marked production-ready solely from good metrics (`is_production_ready=False`, `is_medically_validated=False`).
+- **Prediction & Anomaly Limitations:** Forward predictions (1–14 days) are recursive experimental extrapolations; empirical residual intervals are included only when justified (`>= 3` test points and positive residual spread) and are explicitly **not** clinical confidence intervals. `IsolationForest` identifies statistical deviations relative to the user's own median/IQR baseline, persists minimum-information owner-scoped anomaly history (`anomaly_history.json`, max 50 entries), and never emits medical diagnosis or emergency claims.
+- **Local Execution & Privacy:** Accessible via `/ml/` (`ml_engine:dashboard`) and integrated into `/dashboard/`. Artifacts are stored outside `MEDIA_ROOT` under `<sha256(user_id)>/`, verified with metadata schema validation, SHA-256, and Django `salted_hmac` before `joblib.load()`, and never store raw health records or uploaded user files.
+
 ---
 
 ## Technology Stack
@@ -161,6 +190,7 @@ HealthIQ-AI-Health-Analytics-Platform/
     ├── health_profiles/         # One-to-one HealthProfile model, BMI, forms & views
     ├── health_records/          # Typed HealthRecord CRUD + Phase 6.2 integration
     ├── analytics_engine/        # pandas/Plotly descriptive analytics & insights services
+    ├── ml_engine/               # Local scikit-learn ML pipeline, evaluation, prediction & anomaly detection
     ├── ai_engine/
     │   └── services/            # glossary.py, terminology.py, health_values.py, report_explanations.py
     ├── report_analyzer/
