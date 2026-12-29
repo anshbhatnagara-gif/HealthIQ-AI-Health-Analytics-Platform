@@ -282,6 +282,8 @@ def _extract_pdf_internal(
                                 min_confidence=None,
                                 avg_confidence=None,
                                 low_confidence=False,
+                                page_number=page_index,
+                                source_identifier=f'PDF page {page_index}',
                             )
                         )
             else:
@@ -322,6 +324,8 @@ def _extract_pdf_internal(
                                         min_confidence=ocr_result.min_confidence,
                                         avg_confidence=ocr_result.avg_confidence,
                                         low_confidence=ocr_result.low_confidence,
+                                        page_number=page_index,
+                                        source_identifier=f'PDF page {page_index}',
                                     )
                                 )
                     if ocr_result.low_confidence:
@@ -390,7 +394,7 @@ def _extract_pdf_internal(
         ocr_used=ocr_used,
         ocr_warning=ocr_warning,
         raw_ocr_text='\n\n'.join(raw_ocr_chunks),
-        ocr_lines=tuple(collected_ocr_lines) if ocr_used else (),
+        ocr_lines=tuple(collected_ocr_lines),
     )
 
 

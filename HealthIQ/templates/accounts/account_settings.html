@@ -44,6 +44,30 @@
         </div>
 
         <div class="settings-section">
+            <h2>Data export</h2>
+            <p>
+                Download a JSON copy of your account profile, health profile,
+                health records, and report metadata. Private report files and
+                extracted report text are not included.
+            </p>
+            <a class="secondary-button" href="{% url 'accounts:export-data' %}">
+                Download my data
+            </a>
+        </div>
+
+        <div class="settings-section">
+            <h2>Delete account and data</h2>
+            <p>
+                Permanently delete this account and its associated health
+                records, report metadata, private report files, and profile
+                photo.
+            </p>
+            <a class="danger-button" href="{% url 'accounts:delete-account' %}">
+                Review account deletion
+            </a>
+        </div>
+
+        <div class="settings-section">
             <h2>Sign out</h2>
             <form method="post" action="{% url 'accounts:logout' %}">
                 {% csrf_token %}

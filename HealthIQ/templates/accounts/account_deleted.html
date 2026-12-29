@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Account deleted | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="settings-layout">
+    <div class="settings-card">
+        <h1>Account deleted</h1>
+        <p>Your account and associated HealthIQ data were deleted.</p>
+        <p>Copies retained by backups or storage systems may persist until those systems expire them.</p>
+        <a class="secondary-button" href="{% url 'login' %}">Return to sign in</a>
+    </div>
+</section>
+{% endblock %}

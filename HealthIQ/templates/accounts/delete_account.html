@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}Delete account | HealthIQ{% endblock %}
+
+{% block content %}
+<section class="settings-layout">
+    <div class="settings-card">
+        <header class="settings-header">
+            <div>
+                <p class="eyebrow">Permanent action</p>
+                <h1>Delete account and data</h1>
+            </div>
+        </header>
+
+        <p>
+            This permanently deletes your account, health profile, health
+            records, report metadata, private report files, and profile photo.
+            This action cannot be undone. Filesystem cleanup is not guaranteed
+            to securely erase backups or storage-device remnants.
+        </p>
+
+        {% if form.non_field_errors %}
+            <div class="form-errors" role="alert">
+                {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+            </div>
+        {% endif %}
+
+        <form method="post">
+            {% csrf_token %}
+            <div class="form-group">
+                <label for="{{ form.confirmation.id_for_label }}">
+                    {{ form.confirmation.label }}
+                </label>
+                {{ form.confirmation }}
+                {% for error in form.confirmation.errors %}
+                    <p class="field-error">{{ error }}</p>
+                {% endfor %}
+            </div>
+            <div class="form-actions">
+                <button class="danger-button" type="submit">Delete my account</button>
+                <a class="secondary-button" href="{% url 'accounts:account-settings' %}">
+                    Cancel
+                </a>
+            </div>
+        </form>
+    </div>
+</section>
+{% endblock %}

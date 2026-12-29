@@ -567,6 +567,6 @@
 {% endblock %}
 
 {% block extra_scripts %}
-    <script src="https://cdn.plot.ly/plotly-4.1.1.min.js" defer></script>
+    <script src="{% static 'plotly.min.js' %}" defer></script>
     <script src="{% static 'js/analytics_dashboard.js' %}" defer></script>
 {% endblock %}

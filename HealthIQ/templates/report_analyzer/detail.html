@@ -62,6 +62,9 @@
                                     <th scope="col">Result</th>
                                     <th scope="col">Unit</th>
                                     <th scope="col">Reference Range</th>
+                                    <th scope="col">Report Date</th>
+                                    <th scope="col">Source</th>
+                                    <th scope="col">Confidence</th>
                                     <th scope="col">Review Status</th>
                                 </tr>
                             </thead>
@@ -85,9 +88,34 @@
                                             <input type="text" name="reference_range_{{ row.index }}" value="{{ row.reference_range|default_if_none:'' }}" aria-label="Reference range row {{ row.index|add:1 }}">
                                         </td>
                                         <td>
+                                            <input type="date" name="report_date_{{ row.index }}" value="{{ row.report_date|default_if_none:'' }}" aria-label="Report date row {{ row.index|add:1 }}">
+                                        </td>
+                                        <td>
+                                            <small>
+                                                <strong>{{ row.provenance_display }}</strong>
+                                                <ul class="report-source-details">
+                                                    {% for detail in row.provenance_details %}
+                                                        <li>{{ detail }}</li>
+                                                    {% endfor %}
+                                                </ul>
+                                            </small>
+                                        </td>
+                                        <td>
+                                            <strong>{{ row.quality_display }}</strong>
+                                            {% if row.confidence != None %}
+                                                <small>Line score: {{ row.confidence }}</small>
+                                            {% endif %}
+                                        </td>
+                                        <td>
                                             <strong>{{ row.status_display }}</strong>
                                             {% if row.uncertainty %}
                                                 <small>{{ row.uncertainty }}</small>
+                                            {% endif %}
+                                            {% if row.duplicate_warning %}
+                                                <small>{{ row.duplicate_warning }}</small>
+                                            {% endif %}
+                                            {% if row.conflict_warning %}
+                                                <small>{{ row.conflict_warning }}</small>
                                             {% endif %}
                                         </td>
                                     </tr>

@@ -1,3 +1,7 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
+import re
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import FileResponse, Http404
@@ -17,6 +21,16 @@ from .services.table_extractor import extract_structured_lab_results
 from .services.validation import ReportProcessingError
 
 _ALLOWED_FLAGS = {'', 'H', 'L', 'HIGH', 'LOW', 'CRIT', 'CRITICAL', '*'}
+
+
+def _private_no_store(response):
+    response['Cache-Control'] = (
+        'private, no-store, no-cache, max-age=0, must-revalidate'
+    )
+    response['Pragma'] = 'no-cache'
+    response['Expires'] = '0'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 @login_required
@@ -57,7 +71,9 @@ def report_upload(request):
 @login_required
 def report_list(request):
     reports = HealthReport.objects.filter(user=request.user)
-    return render(request, 'report_analyzer/list.html', {'reports': reports})
+    return _private_no_store(
+        render(request, 'report_analyzer/list.html', {'reports': reports})
+    )
 
 
 def _status_display_label(status: str) -> str:
@@ -73,7 +89,6 @@ def _status_display_label(status: str) -> str:
 
 def _clean_structured_rows(raw_rows) -> list[dict[str, object]]:
     cleaned: list[dict[str, object]] = []
-    seen_keys: set[tuple[str, str, str, str, str]] = set()
     for row in raw_rows or ():
         if not isinstance(row, dict):
             continue
@@ -83,16 +98,6 @@ def _clean_structured_rows(raw_rows) -> list[dict[str, object]]:
         ref_range = row.get('reference_range')
         if not test_name and not value and not unit and not ref_range:
             continue
-        dedupe_key = (
-            test_name.casefold(),
-            str(value or '').strip().casefold(),
-            str(unit or '').strip().casefold(),
-            str(ref_range or '').strip().casefold(),
-            str(row.get('flag') or '').strip().casefold(),
-        )
-        if dedupe_key in seen_keys:
-            continue
-        seen_keys.add(dedupe_key)
         cleaned.append(row)
     return cleaned
 
@@ -107,14 +112,71 @@ def _build_detail_context(report: HealthReport, *, review_form=None) -> dict[str
         )
 
     structured_rows = _clean_structured_rows(raw_structured_rows)
-    display_rows = [
-        {
-            **row,
-            'index': index,
-            'status_display': _status_display_label(str(row.get('review_status') or '')),
-        }
-        for index, row in enumerate(structured_rows)
-    ]
+    display_rows = []
+    for index, row in enumerate(structured_rows):
+        provenance = row.get('provenance')
+        provenance = provenance if isinstance(provenance, dict) else {}
+        source_format = str(provenance.get('format') or report.source_format)
+        provenance_details = []
+        if source_format == HealthReport.SourceFormat.PDF:
+            if provenance.get('page_number') is not None:
+                provenance_details.append(f"PDF page {provenance['page_number']}")
+            if provenance.get('text_location'):
+                provenance_details.append(str(provenance['text_location']))
+        elif source_format in {
+            HealthReport.SourceFormat.JPG,
+            HealthReport.SourceFormat.PNG,
+            HealthReport.SourceFormat.WEBP,
+        }:
+            provenance_details.append(str(provenance.get('source') or 'Image source unavailable'))
+        elif source_format == HealthReport.SourceFormat.DOCX:
+            if provenance.get('paragraph_index') is not None:
+                provenance_details.append(
+                    f"Paragraph {provenance['paragraph_index']}"
+                )
+            if provenance.get('table_index') is not None:
+                table_parts = [f"Table {provenance['table_index']}"]
+                if provenance.get('row_index') is not None:
+                    table_parts.append(f"row {provenance['row_index']}")
+                if provenance.get('column_indexes'):
+                    table_parts.append(
+                        'column(s) '
+                        + ', '.join(str(value) for value in provenance['column_indexes'])
+                    )
+                provenance_details.append(', '.join(table_parts))
+        elif source_format == HealthReport.SourceFormat.XLSX:
+            if provenance.get('worksheet'):
+                provenance_details.append(
+                    f"Worksheet: {provenance['worksheet']}"
+                )
+            if provenance.get('cell_references'):
+                provenance_details.append(
+                    'Cell(s): '
+                    + ', '.join(str(value) for value in provenance['cell_references'])
+                )
+            if provenance.get('row_index') is not None:
+                provenance_details.append(f"Row {provenance['row_index']}")
+        if not provenance_details:
+            provenance_details = ['Unavailable provenance']
+        display_rows.append(
+            {
+                **row,
+                'index': index,
+                'status_display': _status_display_label(str(row.get('review_status') or '')),
+                'quality_display': str(
+                    row.get('extraction_quality')
+                    or ('HIGH' if row.get('confidence') is not None and float(row.get('confidence') or 0) >= 0.90
+                        else 'MEDIUM' if row.get('confidence') is not None
+                        else 'MANUAL REVIEW REQUIRED')
+                ),
+                'provenance_display': (
+                    provenance.get('source')
+                    if provenance.get('status') == 'Available'
+                    else 'Unavailable provenance'
+                ),
+                'provenance_details': provenance_details,
+            }
+        )
 
     if report.status == HealthReport.Status.PROCESSED and (effective_text or structured_rows):
         explanation_result = explain_report_text(
@@ -144,10 +206,12 @@ def _build_detail_context(report: HealthReport, *, review_form=None) -> dict[str
 @login_required
 def report_detail(request, pk):
     report = get_object_or_404(HealthReport, pk=pk, user=request.user)
-    return render(
-        request,
-        'report_analyzer/detail.html',
-        _build_detail_context(report),
+    return _private_no_store(
+        render(
+            request,
+            'report_analyzer/detail.html',
+            _build_detail_context(report),
+        )
     )
 
 
@@ -168,7 +232,16 @@ def report_review(request, pk):
             reviewed_text,
             ocr_source=False,
         )
-        for row in rebuilt_rows:
+        existing_before_review = _clean_structured_rows(report.structured_results)
+        for rebuilt_index, row in enumerate(rebuilt_rows):
+            if rebuilt_index < len(existing_before_review):
+                old = existing_before_review[rebuilt_index]
+                row['provenance'] = old.get('provenance') or {
+                    'status': 'Unavailable',
+                    'source': 'Not provided',
+                }
+                row['original_value'] = old.get('original_value')
+                row['original_unit'] = old.get('original_unit')
             if row.get('value') and row.get('unit') and row.get('review_status') == 'matched':
                 row['review_status'] = 'user_reviewed'
                 row['uncertainty'] = ''
@@ -214,21 +287,45 @@ def report_review_results(request, pk):
         value = str(request.POST.get(f'value_{index}', row.get('value') or '')).replace('\x00', '').strip()[:40]
         unit = str(request.POST.get(f'unit_{index}', row.get('unit') or '')).replace('\x00', '').strip()[:32]
         ref_range = str(request.POST.get(f'reference_range_{index}', row.get('reference_range') or '')).replace('\x00', '').strip()[:64]
+        report_date = str(request.POST.get(f'report_date_{index}', row.get('report_date') or '')).replace('\x00', '').strip()[:32]
         raw_flag = str(request.POST.get(f'flag_{index}', row.get('flag') or '')).strip().upper()
         flag = raw_flag if raw_flag in _ALLOWED_FLAGS else ''
 
         if not test_name:
             test_name = str(row.get('test_name') or '').strip()
 
-        if value and unit:
+        validation_warnings: list[str] = []
+        if value:
+            comparator_removed = re.sub(r'^(?:<=|>=|<|>|≤|≥)\s*', '', value)
+            if ',' in comparator_removed:
+                validation_warnings.append('Comma-formatted numeric values require correction.')
+            else:
+                try:
+                    number = Decimal(comparator_removed)
+                    if not number.is_finite() or abs(number) > Decimal('1000000000'):
+                        validation_warnings.append('The result is outside the safe numeric range.')
+                except InvalidOperation:
+                    validation_warnings.append('The result is not a valid decimal number.')
+
+        if report_date:
+            try:
+                date.fromisoformat(report_date)
+            except ValueError:
+                validation_warnings.append('Report date must use YYYY-MM-DD format.')
+                report_date = ''
+
+        if value and unit and not validation_warnings:
             review_status = 'user_reviewed'
             uncertainty = ''
         elif not value:
             review_status = 'missing_value'
             uncertainty = 'No result value was entered for this row.'
-        else:
+        elif not unit:
             review_status = 'missing_unit'
             uncertainty = 'No unit was entered for this reported value.'
+        else:
+            review_status = 'manual_review_required'
+            uncertainty = ' '.join(validation_warnings)
 
         parts = [test_name, value, unit]
         if ref_range:
@@ -244,6 +341,7 @@ def report_review_results(request, pk):
                 'value': value or None,
                 'unit': unit or None,
                 'reference_range': ref_range or None,
+                'report_date': report_date or None,
                 'flag': flag or None,
                 'review_status': review_status,
                 'uncertainty': uncertainty,
@@ -300,8 +398,7 @@ def report_download(request, pk):
         filename=report.original_filename,
         content_type=validated_content_type,
     )
-    response['X-Content-Type-Options'] = 'nosniff'
-    return response
+    return _private_no_store(response)
 
 
 @login_required

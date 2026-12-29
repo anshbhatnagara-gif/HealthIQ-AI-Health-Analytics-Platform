@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 from typing import Any, TypedDict
 
 import pandas as pd
+import numpy as np
 import plotly.graph_objects as go
 from django.contrib.auth.base_user import AbstractBaseUser
 
@@ -22,8 +23,6 @@ from .metrics import (
 from .trends import (
     DEFAULT_MINIMUM_TREND_POINTS,
     DEFAULT_ROLLING_WINDOW,
-    TrendThresholds,
-    calculate_component_trend,
 )
 
 
@@ -192,23 +191,19 @@ def _rolling_average_series(
 ) -> tuple[list[datetime], list[float]]:
     if not points:
         return [], []
-    series_df = pd.DataFrame(
-        [
-            {'recorded_at': point['recorded_at'], value_field: point.get(value_field)}
-            for point in points
-        ]
+    timestamps = pd.DatetimeIndex(
+        [point['recorded_at'] for point in points]
     )
-    trend = calculate_component_trend(
-        series_df,
-        value_column=value_field,
-        component_name=value_field,
-        thresholds=TrendThresholds(rolling_window=window),
+    values = np.asarray(
+        [point.get(value_field) for point in points],
+        dtype=float,
     )
+    rolling = pd.Series(values).rolling(window=window, min_periods=1).mean()
     xs: list[datetime] = []
     ys: list[float] = []
-    for item in trend['rolling_average']:
-        parsed_ts = _parse_timestamp(item['recorded_at'])
-        rolling_val = _finite_value(item['rolling_average'])
+    for timestamp, rolling_val in zip(timestamps, rolling.to_numpy(dtype=float)):
+        parsed_ts = _parse_timestamp(timestamp.to_pydatetime())
+        rolling_val = _finite_value(rolling_val)
         if parsed_ts is not None and rolling_val is not None:
             xs.append(parsed_ts)
             ys.append(rolling_val)

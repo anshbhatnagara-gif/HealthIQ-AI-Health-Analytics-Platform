@@ -3,7 +3,9 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -221,6 +223,48 @@ class HealthRecordViewsTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'No health records yet')
+
+    def test_large_list_is_paginated_with_stable_owner_scoped_ordering(self):
+        now = timezone.now()
+        own_records = [
+            HealthRecord(
+                user=self.user,
+                record_type=HealthRecord.RecordType.HEART_RATE,
+                recorded_at=now - timedelta(minutes=index),
+                measurement_value=Decimal(str(70 + (index % 20))),
+                unit=HealthRecord.Unit.BPM,
+            )
+            for index in range(60)
+        ]
+        HealthRecord.objects.bulk_create(own_records)
+        HealthRecord.objects.create(
+            **valid_record_values(
+                self.other_user,
+                HealthRecord.RecordType.HEART_RATE,
+            )
+        )
+        self.client.force_login(self.user)
+
+        with CaptureQueriesContext(connection) as queries:
+            first_page = self.client.get(
+                reverse('health_records:list'),
+                {'page': 1},
+            )
+            second_page = self.client.get(
+                reverse('health_records:list'),
+                {'page': 2},
+            )
+
+        self.assertEqual(first_page.status_code, 200)
+        self.assertEqual(second_page.status_code, 200)
+        self.assertEqual(len(first_page.context['records']), 25)
+        self.assertEqual(len(second_page.context['records']), 25)
+        first_ids = {record.pk for record in first_page.context['records']}
+        second_ids = {record.pk for record in second_page.context['records']}
+        self.assertTrue(first_ids.isdisjoint(second_ids))
+        self.assertContains(first_page, 'Page 1 of 3')
+        self.assertContains(second_page, 'Page 2 of 3')
+        self.assertLessEqual(len(queries), 10)
 
     def test_create_and_edit_forms_render(self):
         record = self.create_record()

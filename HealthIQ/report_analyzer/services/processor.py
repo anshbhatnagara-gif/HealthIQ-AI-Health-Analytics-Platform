@@ -3,7 +3,7 @@ from django.utils import timezone
 from report_analyzer.models import HealthReport
 
 from . import pdf as pdf_service
-from .documents import extract_docx_text, extract_xlsx_text
+from .documents import extract_docx_content, extract_xlsx_content
 from .images import extract_image_content
 from .ocr import OcrUnavailableError
 from .table_extractor import extract_structured_lab_results
@@ -41,6 +41,16 @@ def _mark_report_failed(report: HealthReport, *, warning: str = '') -> None:
 
 def process_health_report(report: HealthReport) -> None:
     """Extract text and structured lab rows from a saved report and persist state."""
+    preserved_reviewed_text = (
+        report.reviewed_text
+        if report.ocr_reviewed and report.reviewed_text
+        else ''
+    )
+    preserved_rows = (
+        list(report.structured_results)
+        if report.ocr_reviewed and report.structured_results
+        else []
+    )
     report.status = HealthReport.Status.PROCESSING
     report.raw_ocr_text = ''
     report.extracted_text = ''
@@ -70,6 +80,7 @@ def process_health_report(report: HealthReport) -> None:
 
     raw_ocr_text = ''
     ocr_lines = ()
+    provenance_by_line = {}
     try:
         file_path = report.file.path
         source_format = report.source_format or detect_format_from_bytes(file_path)
@@ -100,13 +111,13 @@ def process_health_report(report: HealthReport) -> None:
             extraction_method = HealthReport.ExtractionMethod.IMAGE_OCR
             ocr_used = True
         elif source_format == HealthReport.SourceFormat.DOCX:
-            extracted_text = extract_docx_text(file_path)
+            extracted_text, provenance_by_line = extract_docx_content(file_path)
             page_count = None
             extraction_method = HealthReport.ExtractionMethod.DOCX_TEXT
             ocr_used = False
             ocr_warning = ''
         elif source_format == HealthReport.SourceFormat.XLSX:
-            extracted_text = extract_xlsx_text(file_path)
+            extracted_text, provenance_by_line = extract_xlsx_content(file_path)
             page_count = None
             extraction_method = HealthReport.ExtractionMethod.XLSX_CELLS
             ocr_used = False
@@ -132,7 +143,37 @@ def process_health_report(report: HealthReport) -> None:
         extracted_text,
         ocr_lines=ocr_lines or None,
         ocr_source=ocr_used,
+        source_format=source_format,
+        provenance_by_line=provenance_by_line,
     )
+    if preserved_reviewed_text:
+        report.reviewed_text = preserved_reviewed_text
+        report.ocr_reviewed = True
+    if preserved_rows:
+        for index, new_row in enumerate(structured_results):
+            if index < len(preserved_rows) and isinstance(preserved_rows[index], dict):
+                old_row = preserved_rows[index]
+                merged = {
+                    **new_row,
+                    'test_name': old_row.get('test_name', new_row.get('test_name')),
+                    'value': old_row.get('value', new_row.get('value')),
+                    'unit': old_row.get('unit', new_row.get('unit')),
+                    'reference_range': old_row.get('reference_range', new_row.get('reference_range')),
+                    'report_date': old_row.get('report_date'),
+                    'review_status': 'user_reviewed',
+                    'extraction_quality': 'MANUAL REVIEW REQUIRED',
+                    'uncertainty': 'Manually reviewed value preserved during reprocessing.',
+                    'original_value': new_row.get('original_value'),
+                    'original_unit': new_row.get('original_unit'),
+                    'provenance': (
+                        old_row.get('provenance')
+                        if isinstance(old_row.get('provenance'), dict)
+                        and old_row['provenance'].get('status') == 'Available'
+                        else new_row.get('provenance')
+                        or {'status': 'Unavailable', 'source': 'Not provided'}
+                    ),
+                }
+                structured_results[index] = merged
     if ocr_used and any(
         row.get('review_status') in {'low_confidence', 'manual_review_required'}
         for row in structured_results
@@ -162,5 +203,7 @@ def process_health_report(report: HealthReport) -> None:
             'ocr_warning',
             'processed_at',
             'status',
+            'reviewed_text',
+            'ocr_reviewed',
         )
     )

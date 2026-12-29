@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
@@ -11,8 +12,29 @@ from .models import HealthRecord
 
 @login_required
 def health_record_list(request):
-    records = HealthRecord.objects.filter(user=request.user)
-    return render(request, 'health_records/health_records_list.html', {'records': records})
+    records = (
+        HealthRecord.objects.filter(user=request.user)
+        .only(
+            'pk',
+            'record_type',
+            'recorded_at',
+            'systolic',
+            'diastolic',
+            'measurement_value',
+            'unit',
+        )
+        .order_by('-recorded_at', '-created_at', '-pk')
+    )
+    paginator = Paginator(records, 25)
+    page = paginator.get_page(request.GET.get('page'))
+    return render(
+        request,
+        'health_records/health_records_list.html',
+        {
+            'records': page.object_list,
+            'page_obj': page,
+        },
+    )
 
 
 @login_required

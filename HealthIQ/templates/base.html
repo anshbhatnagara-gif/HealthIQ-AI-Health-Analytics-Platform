@@ -6,20 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}HealthIQ{% endblock %}</title>
     <meta name="description" content="HealthIQ secure health analytics platform">
-    <script>
-        (() => {
-            let theme = 'light';
-            try {
-                const stored = window.localStorage.getItem('healthiq-theme');
-                if (stored === 'dark' || stored === 'light') {
-                    theme = stored;
-                }
-            } catch {
-                theme = 'light';
-            }
-            document.documentElement.setAttribute('data-theme', theme);
-        })();
-    </script>
+    <script src="{% static 'js/theme_init.js' %}"></script>
     <link rel="stylesheet" href="{% static 'css/auth.css' %}">
 </head>
 <body>

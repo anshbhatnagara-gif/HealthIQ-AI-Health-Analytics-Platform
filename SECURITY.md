@@ -56,18 +56,42 @@ Extensions and client-supplied MIME types are **never** trusted alone:
 
 ## 5. Secret & Configuration Management
 
-- `DJANGO_SECRET_KEY` is required via environment variable; startup fails immediately (`RuntimeError`) if unset.
-- When `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS` must be explicitly configured (wildcards `*` are rejected), and `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE` are automatically enabled.
-- Optional HSTS and SSL redirect flags are read from environment variables (`DJANGO_SECURE_SSL_REDIRECT`, `DJANGO_SECURE_HSTS_SECONDS`, `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS`, `DJANGO_SECURE_HSTS_PRELOAD`).
+- `DJANGO_SECRET_KEY` is required via environment variable. In production, `DJANGO_ENV=production` defaults `DEBUG` to false, rejects `DJANGO_DEBUG=true`, and requires a randomly generated key of at least 50 characters.
+- Production requires explicit `DJANGO_ALLOWED_HOSTS` values (wildcard `*` is rejected). `DJANGO_SESSION_COOKIE_SECURE` and `DJANGO_CSRF_COOKIE_SECURE` default to true and cannot be disabled in production.
+- `DJANGO_CSRF_TRUSTED_ORIGINS` accepts comma-separated origins and requires HTTPS origins in production.
+- `DJANGO_SECURE_SSL_REDIRECT` defaults off in development and on in production. HSTS defaults to zero seconds and is enabled only when explicitly configured; preload requires one year and subdomain coverage.
+- `DJANGO_SECURE_CONTENT_TYPE_NOSNIFF`, `DJANGO_SECURE_REFERRER_POLICY`, and `DJANGO_X_FRAME_OPTIONS` configure additional response protections. Production cannot disable content-type nosniff.
+- Django's built-in Content Security Policy middleware limits scripts, forms, connections, and most resources to the same origin; data/blob image and font sources are also allowed for generated content. Plugins and frames are denied. Executable scripts must be served from the application origin. The dashboard's Plotly.js bundle is served from the installed Python `plotly` package, not a CDN. Plotly creates inline chart styles, so `style-src` includes `'unsafe-inline'`; this does not permit inline JavaScript.
+- `DJANGO_STATIC_ROOT` defaults to `HealthIQ/staticfiles/`, separate from `HealthIQ/static/` and `MEDIA_ROOT`. `collectstatic` is a deployment operation; uploaded reports remain in private storage outside `MEDIA_ROOT`.
+- `DJANGO_TRUST_PROXY_SSL_HEADER` defaults off. Set it to `true` only in production behind a trusted TLS-terminating proxy that strips client-supplied `X-Forwarded-Proto`, sets the header itself, and prevents direct untrusted access to Django. Otherwise leave it unset; trusting a spoofable proxy header can make Django treat an insecure request as HTTPS.
+- `DJANGO_EMAIL_BACKEND` configures Django's default mailer; local development defaults to the console backend. Production rejects the console backend and requires `DJANGO_DEFAULT_FROM_EMAIL`. SMTP options are read from `DJANGO_EMAIL_*` variables.
 - `.gitignore` excludes `.env`, `.env.*`, `*.sqlite3`, `*.sqlite3-journal`, `HealthIQ/private_report_uploads/`, `media/`, `uploads/`, and `venv/`.
 - `.env.example` contains placeholder variable names only — never real keys or credentials.
 
 ---
 
-## 6. Known Security & Operational Limitations
+## 6. Data Export, Account Deletion & Retention
+
+- The authenticated Account settings export returns a versioned JSON attachment generated in memory with `Cache-Control: no-store`. It includes account/profile fields, the user's health profile and records, and report metadata such as original filename and status. It excludes credentials/password hashes/tokens, profile-photo bytes, report files, OCR/extracted/reviewed text, and structured OCR result rows. Exported filenames and health records are still sensitive and must be protected by the user.
+- Account deletion requires the signed-in user, a CSRF-protected POST, and the exact confirmation phrase `DELETE`. GET requests only display the confirmation page. The operation removes the user's database rows via the account cascade and attempts to remove that user's report files and profile photo after validating each path.
+- Filesystem changes cannot participate in the database transaction. If a later file deletion fails, database deletion rolls back and the account remains, but earlier files removed during that attempt cannot be restored. The application reports failure without exposing filesystem paths. This process is not a guarantee of secure erasure; backups, snapshots, and storage media may retain copies.
+- Report retention is disabled by default (`DJANGO_REPORT_RETENTION_DAYS=0`). A positive value enables age-based eligibility; `PROCESSING` reports are excluded. The `purge_expired_reports --dry-run` command validates candidates without deletion. Actual cleanup requires `--confirm` and `DJANGO_ENV=production`; it is never scheduled automatically. Out-of-root/unsafe paths and filesystem errors are preserved and counted; missing files can have their expired metadata removed.
+- Retention and deletion operate only on `HealthReport` rows and files owned by the authenticated user (account deletion) or globally eligible rows (explicit maintenance command). Operators must secure database backups and private storage, control access to production command execution, and establish their own backup lifecycle.
+- Report provenance and extraction metadata are stored only inside the owner's `HealthReport.structured_results` JSON and are never served without owner-scoped report authorization. PDF pages, image identifiers, DOCX locations and XLSX cells are metadata derived locally; unavailable provenance is never guessed.
+- Extracted confidence labels are not medical certainty. Numeric validation rejects non-finite or implausibly large values and the review form records invalid dates as review warnings rather than silently converting them.
+- Duplicate and conflict warnings preserve every original row. Unit or date mismatches prevent merging, and manual corrections do not replace the original extracted value/unit fields.
+- Analytics data is derived directly from owner-scoped database queries and is not cached. This avoids cross-user cache leakage and stale private analytics after record changes.
+- Production logging uses separate development/production levels and a message filter that redacts common password, secret, token, authorization and credential labels. Health records and report/OCR text must not be written to application logs.
+- The `/healthz/` endpoint performs a minimal database read and returns only `ok` or `degraded`. It does not expose credentials, paths, exception text or user data.
+- Custom 400/403/404/500 templates provide generic responses. Production 500 responses must not include stack traces or internal paths.
+- Report review provenance is owner-scoped and rendered from stored metadata only. DOCX paragraph/table/row/column and XLSX worksheet/cell/row references are supplied by local parsing; PDF and image locations use page/source identifiers. Unavailable locations are shown explicitly. Private file paths and report contents are not returned as source-location strings.
+
+---
+
+## 7. Known Security & Operational Limitations
 
 - **Profile Photos in `MEDIA_ROOT`:** Unlike medical reports, `User.profile_photo` uses Django's default `MEDIA_ROOT` (served via `static()` when `DEBUG=True`). Do not upload sensitive medical documents as profile photos.
 - **Synchronous OCR & Thread Timeouts:** A hung native ONNX C++ inference call stops waiting at `OcrTimeoutError`, though Python cannot forcibly terminate the underlying worker thread.
-- **Development Defaults:** `DEBUG` defaults to `True` if `DJANGO_DEBUG` is unset, `DATABASES` uses SQLite, and email uses `console.EmailBackend`. Production deployments must set `DJANGO_DEBUG=false`, explicit `DJANGO_ALLOWED_HOSTS`, HTTPS, HSTS, a real SMTP backend, and a production WSGI/ASGI server behind a reverse proxy.
-- **Plotly CDN:** The analytics dashboard loads `plotly-4.1.1.min.js` from `cdn.plot.ly` (without SRI hash currently). Self-hosting Plotly is recommended for strict offline or CSP environments.
+- **Development Defaults:** `DJANGO_ENV` defaults to `development`, `DEBUG` defaults to `True`, `DATABASES` uses SQLite, and email uses `console.EmailBackend`. Production deployments must set `DJANGO_ENV=production`, explicit `DJANGO_ALLOWED_HOSTS`, a valid secret key, secure HTTPS termination, a real mail backend, and a production WSGI/ASGI server. HSTS should be enabled only after all HTTPS and subdomain behavior is verified.
+- **CSP style exception:** Plotly's client-side chart rendering uses inline style attributes; the policy permits inline styles for this reason while keeping executable scripts restricted to same-origin files.
 - **No Automatic Malware Scanning:** HealthIQ performs format/structural validation and avoids executing uploaded content, but does not integrate an antivirus engine (e.g., ClamAV).

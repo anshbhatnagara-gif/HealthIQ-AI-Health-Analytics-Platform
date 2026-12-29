@@ -54,6 +54,16 @@ class HealthRecord(models.Model):
 
     class Meta:
         ordering = ['-recorded_at', '-created_at']
+        indexes = [
+            models.Index(
+                fields=['user', 'recorded_at'],
+                name='hr_user_recorded_idx',
+            ),
+            models.Index(
+                fields=['user', 'record_type', 'recorded_at'],
+                name='hr_user_type_date_idx',
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=(

@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from allauth.account.models import EmailAddress
 
@@ -33,7 +33,12 @@ from analytics_engine.services.insights import (
 )
 from report_analyzer.models import HealthReport
 
-from .forms import ProfileEditForm
+from .forms import AccountDeletionForm, ProfileEditForm
+from .services.data_lifecycle import (
+    DataDeletionError,
+    delete_user_account,
+    personal_data_export_response,
+)
 
 
 def _dashboard_display_name(full_name):
@@ -405,4 +410,50 @@ def account_settings(request):
             'profile_email': email_address.email if email_address else request.user.email,
             'email_verified': bool(email_address and email_address.verified),
         },
+    )
+
+
+@login_required
+@require_GET
+def export_personal_data(request):
+    return personal_data_export_response(request.user)
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def delete_account(request):
+    form = AccountDeletionForm(
+        request.POST if request.method == 'POST' else None,
+    )
+    if request.method == 'POST':
+        if not form.is_valid():
+            return render(
+                request,
+                'accounts/delete_account.html',
+                {'form': form},
+                status=400,
+            )
+        try:
+            delete_user_account(request.user)
+        except DataDeletionError:
+            form.add_error(
+                None,
+                'We could not safely complete account deletion. '
+                'Your account remains active; some files may already have '
+                'been removed. Please retry or contact support.',
+            )
+            return render(
+                request,
+                'accounts/delete_account.html',
+                {'form': form},
+                status=503,
+            )
+
+        logout(request)
+        return render(request, 'accounts/account_deleted.html')
+
+    return render(
+        request,
+        'accounts/delete_account.html',
+        {'form': form},
     )

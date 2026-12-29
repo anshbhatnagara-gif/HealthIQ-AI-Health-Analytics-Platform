@@ -12,15 +12,19 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
+import plotly
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-def _environment_bool(name, default):
-    value = os.environ.get(name)
+def _environment_bool(name, default, environ=None):
+    source = os.environ if environ is None else environ
+    value = source.get(name)
     if value is None:
         return default
     normalized = value.strip().lower()
@@ -31,54 +35,342 @@ def _environment_bool(name, default):
     raise ImproperlyConfigured(f'{name} must be set to true or false.')
 
 
+def _load_environment_settings(environ):
+    environment = environ.get('DJANGO_ENV', 'development').strip().lower()
+    if environment not in {'development', 'production'}:
+        raise ImproperlyConfigured(
+            'DJANGO_ENV must be set to development or production.'
+        )
+
+    is_production = environment == 'production'
+    debug = _environment_bool('DJANGO_DEBUG', not is_production, environ)
+    if is_production and debug:
+        raise ImproperlyConfigured('DJANGO_DEBUG cannot be true in production.')
+
+    secret_key = environ.get('DJANGO_SECRET_KEY', '').strip()
+    if not secret_key:
+        raise ImproperlyConfigured(
+            'DJANGO_SECRET_KEY environment variable must be set before Django starts.'
+        )
+    if is_production and (
+        len(secret_key) < 50
+        or len(set(secret_key)) < 20
+        or any(
+            placeholder in secret_key.casefold()
+            for placeholder in ('replace-with', 'change-me', 'changeme', 'insecure')
+        )
+    ):
+        raise ImproperlyConfigured(
+            'DJANGO_SECRET_KEY must be at least 50 characters, use sufficient '
+            'character variety, and not be a placeholder in production.'
+        )
+
+    allowed_hosts = [
+        host.strip()
+        for host in environ.get('DJANGO_ALLOWED_HOSTS', '').split(',')
+        if host.strip()
+    ]
+    if not allowed_hosts:
+        if is_production:
+            raise ImproperlyConfigured(
+                'DJANGO_ALLOWED_HOSTS must be set when DJANGO_ENV is production.'
+            )
+        allowed_hosts = ['localhost', '127.0.0.1', '[::1]', 'testserver']
+    if is_production and '*' in allowed_hosts:
+        raise ImproperlyConfigured(
+            'DJANGO_ALLOWED_HOSTS must list explicit hosts in production.'
+        )
+
+    csrf_trusted_origins = [
+        origin.strip()
+        for origin in environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',')
+        if origin.strip()
+    ]
+    for origin in csrf_trusted_origins:
+        parsed_origin = urlsplit(origin)
+        try:
+            parsed_origin.port
+        except ValueError as error:
+            raise ImproperlyConfigured(
+                'DJANGO_CSRF_TRUSTED_ORIGINS must contain valid origins.'
+            ) from error
+        if (
+            parsed_origin.scheme not in {'http', 'https'}
+            or not parsed_origin.netloc
+            or parsed_origin.path not in {'', '/'}
+            or parsed_origin.username
+            or parsed_origin.password
+            or parsed_origin.query
+            or parsed_origin.fragment
+        ):
+            raise ImproperlyConfigured(
+                'DJANGO_CSRF_TRUSTED_ORIGINS must contain origins, not URLs with paths.'
+            )
+        if is_production and parsed_origin.scheme != 'https':
+            raise ImproperlyConfigured(
+                'DJANGO_CSRF_TRUSTED_ORIGINS must use HTTPS in production.'
+            )
+
+    secure_ssl_redirect = _environment_bool(
+        'DJANGO_SECURE_SSL_REDIRECT',
+        is_production,
+        environ,
+    )
+    trust_proxy_ssl_header = _environment_bool(
+        'DJANGO_TRUST_PROXY_SSL_HEADER',
+        False,
+        environ,
+    )
+    if trust_proxy_ssl_header and not is_production:
+        raise ImproperlyConfigured(
+            'DJANGO_TRUST_PROXY_SSL_HEADER can only be enabled in production.'
+        )
+    try:
+        report_retention_days = int(
+            environ.get('DJANGO_REPORT_RETENTION_DAYS', '0')
+        )
+    except ValueError as error:
+        raise ImproperlyConfigured(
+            'DJANGO_REPORT_RETENTION_DAYS must be an integer from 0 to 36500.'
+        ) from error
+    if not 0 <= report_retention_days <= 36_500:
+        raise ImproperlyConfigured(
+            'DJANGO_REPORT_RETENTION_DAYS must be an integer from 0 to 36500.'
+        )
+    session_cookie_secure = _environment_bool(
+        'DJANGO_SESSION_COOKIE_SECURE',
+        not debug,
+        environ,
+    )
+    csrf_cookie_secure = _environment_bool(
+        'DJANGO_CSRF_COOKIE_SECURE',
+        not debug,
+        environ,
+    )
+    if is_production and not session_cookie_secure:
+        raise ImproperlyConfigured(
+            'DJANGO_SESSION_COOKIE_SECURE cannot be false in production.'
+        )
+    if is_production and not csrf_cookie_secure:
+        raise ImproperlyConfigured(
+            'DJANGO_CSRF_COOKIE_SECURE cannot be false in production.'
+        )
+
+    try:
+        hsts_seconds = int(environ.get('DJANGO_SECURE_HSTS_SECONDS', '0'))
+    except ValueError as error:
+        raise ImproperlyConfigured(
+            'DJANGO_SECURE_HSTS_SECONDS must be a non-negative integer.'
+        ) from error
+    if hsts_seconds < 0:
+        raise ImproperlyConfigured(
+            'DJANGO_SECURE_HSTS_SECONDS must be a non-negative integer.'
+        )
+    hsts_include_subdomains = _environment_bool(
+        'DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS',
+        False,
+        environ,
+    )
+    hsts_preload = _environment_bool(
+        'DJANGO_SECURE_HSTS_PRELOAD',
+        False,
+        environ,
+    )
+    if hsts_preload and (
+        hsts_seconds < 31_536_000 or not hsts_include_subdomains
+    ):
+        raise ImproperlyConfigured(
+            'HSTS preload requires at least one year of HSTS and subdomain coverage.'
+        )
+    if not is_production and (
+        secure_ssl_redirect
+        or hsts_seconds
+        or hsts_include_subdomains
+        or hsts_preload
+    ):
+        raise ImproperlyConfigured(
+            'HTTPS redirects and HSTS can only be enabled in production.'
+        )
+
+    secure_content_type_nosniff = _environment_bool(
+        'DJANGO_SECURE_CONTENT_TYPE_NOSNIFF',
+        True,
+        environ,
+    )
+    if is_production and not secure_content_type_nosniff:
+        raise ImproperlyConfigured(
+            'DJANGO_SECURE_CONTENT_TYPE_NOSNIFF cannot be false in production.'
+        )
+
+    referrer_policy = environ.get(
+        'DJANGO_SECURE_REFERRER_POLICY',
+        'same-origin',
+    ).strip().lower()
+    allowed_referrer_policies = {
+        'no-referrer',
+        'no-referrer-when-downgrade',
+        'same-origin',
+        'origin',
+        'strict-origin',
+        'origin-when-cross-origin',
+        'strict-origin-when-cross-origin',
+    }
+    if referrer_policy not in allowed_referrer_policies:
+        raise ImproperlyConfigured(
+            'DJANGO_SECURE_REFERRER_POLICY must be a supported restrictive policy.'
+        )
+
+    frame_options = environ.get('DJANGO_X_FRAME_OPTIONS', 'DENY').strip().upper()
+    if frame_options not in {'DENY', 'SAMEORIGIN'}:
+        raise ImproperlyConfigured(
+            'DJANGO_X_FRAME_OPTIONS must be DENY or SAMEORIGIN.'
+        )
+
+    email_backend = environ.get(
+        'DJANGO_EMAIL_BACKEND',
+        'django.core.mail.backends.console.EmailBackend',
+    ).strip()
+    console_backend = 'django.core.mail.backends.console.EmailBackend'
+    smtp_backend = 'django.core.mail.backends.smtp.EmailBackend'
+    if not email_backend:
+        raise ImproperlyConfigured('DJANGO_EMAIL_BACKEND cannot be empty.')
+    if is_production and email_backend == console_backend:
+        raise ImproperlyConfigured(
+            'Configure a production DJANGO_EMAIL_BACKEND; the console backend '
+            'does not deliver email.'
+        )
+    default_from_email = environ.get(
+        'DJANGO_DEFAULT_FROM_EMAIL',
+        'webmaster@localhost',
+    ).strip()
+    if not default_from_email:
+        raise ImproperlyConfigured('DJANGO_DEFAULT_FROM_EMAIL cannot be empty.')
+    if is_production and (
+        'DJANGO_DEFAULT_FROM_EMAIL' not in environ
+        or default_from_email == 'webmaster@localhost'
+    ):
+        raise ImproperlyConfigured(
+            'DJANGO_DEFAULT_FROM_EMAIL must be configured in production.'
+        )
+
+    mailer = {'BACKEND': email_backend}
+    if email_backend == smtp_backend:
+        email_host = environ.get('DJANGO_EMAIL_HOST', '').strip()
+        email_username = environ.get('DJANGO_EMAIL_HOST_USER', '').strip()
+        email_password = environ.get('DJANGO_EMAIL_HOST_PASSWORD', '')
+        if bool(email_username) != bool(email_password):
+            raise ImproperlyConfigured(
+                'DJANGO_EMAIL_HOST_USER and DJANGO_EMAIL_HOST_PASSWORD must be '
+                'configured together.'
+            )
+        if is_production and not email_host:
+            raise ImproperlyConfigured(
+                'DJANGO_EMAIL_HOST must be set for the production SMTP backend.'
+            )
+        try:
+            email_port = int(
+                environ.get('DJANGO_EMAIL_PORT', '587' if is_production else '25')
+            )
+            email_timeout = int(environ.get('DJANGO_EMAIL_TIMEOUT', '10'))
+        except ValueError as error:
+            raise ImproperlyConfigured(
+                'DJANGO_EMAIL_PORT and DJANGO_EMAIL_TIMEOUT must be integers.'
+            ) from error
+        if not 1 <= email_port <= 65535 or email_timeout <= 0:
+            raise ImproperlyConfigured(
+                'DJANGO_EMAIL_PORT must be 1–65535 and DJANGO_EMAIL_TIMEOUT '
+                'must be positive.'
+            )
+        email_use_tls = _environment_bool(
+            'DJANGO_EMAIL_USE_TLS',
+            is_production,
+            environ,
+        )
+        email_use_ssl = _environment_bool(
+            'DJANGO_EMAIL_USE_SSL',
+            False,
+            environ,
+        )
+        if email_use_tls and email_use_ssl:
+            raise ImproperlyConfigured(
+                'Configure only one of DJANGO_EMAIL_USE_TLS and '
+                'DJANGO_EMAIL_USE_SSL.'
+            )
+        if is_production and not (email_use_tls or email_use_ssl):
+            raise ImproperlyConfigured(
+                'The production SMTP backend must use TLS or SSL.'
+            )
+        mailer['OPTIONS'] = {
+            'host': email_host or 'localhost',
+            'port': email_port,
+            'username': email_username,
+            'password': email_password,
+            'use_tls': email_use_tls,
+            'use_ssl': email_use_ssl,
+            'timeout': email_timeout,
+        }
+
+    return {
+        'environment': environment,
+        'secret_key': secret_key,
+        'debug': debug,
+        'allowed_hosts': allowed_hosts,
+        'csrf_trusted_origins': csrf_trusted_origins,
+        'secure_ssl_redirect': secure_ssl_redirect,
+        'secure_proxy_ssl_header': (
+            ('HTTP_X_FORWARDED_PROTO', 'https')
+            if trust_proxy_ssl_header
+            else None
+        ),
+        'report_retention_days': report_retention_days,
+        'session_cookie_secure': session_cookie_secure,
+        'csrf_cookie_secure': csrf_cookie_secure,
+        'hsts_seconds': hsts_seconds,
+        'hsts_include_subdomains': hsts_include_subdomains,
+        'hsts_preload': hsts_preload,
+        'secure_content_type_nosniff': secure_content_type_nosniff,
+        'secure_referrer_policy': referrer_policy,
+        'x_frame_options': frame_options,
+        'default_from_email': default_from_email,
+        'mailers': {'default': mailer},
+    }
+
+
+_environment_settings = _load_environment_settings(os.environ)
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
-if not SECRET_KEY:
-    raise RuntimeError(
-        "DJANGO_SECRET_KEY environment variable must be set before Django starts."
-    )
-
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = _environment_bool('DJANGO_DEBUG', True)
-
-configured_hosts = os.environ.get('DJANGO_ALLOWED_HOSTS', '')
-ALLOWED_HOSTS = [
-    host.strip()
-    for host in configured_hosts.split(',')
-    if host.strip()
-]
-if not ALLOWED_HOSTS:
-    if DEBUG:
-        ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]', 'testserver']
-    else:
-        raise ImproperlyConfigured(
-            'DJANGO_ALLOWED_HOSTS must be set when DJANGO_DEBUG is false.'
-        )
-if not DEBUG and '*' in ALLOWED_HOSTS:
-    raise ImproperlyConfigured(
-        'DJANGO_ALLOWED_HOSTS must list explicit hosts in production.'
-    )
-
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
-SECURE_SSL_REDIRECT = _environment_bool('DJANGO_SECURE_SSL_REDIRECT', False)
-try:
-    SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_SECURE_HSTS_SECONDS', '0'))
-except ValueError as error:
-    raise ImproperlyConfigured(
-        'DJANGO_SECURE_HSTS_SECONDS must be a non-negative integer.'
-    ) from error
-if SECURE_HSTS_SECONDS < 0:
-    raise ImproperlyConfigured(
-        'DJANGO_SECURE_HSTS_SECONDS must be a non-negative integer.'
-    )
-SECURE_HSTS_INCLUDE_SUBDOMAINS = _environment_bool(
-    'DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS',
-    False,
-)
-SECURE_HSTS_PRELOAD = _environment_bool('DJANGO_SECURE_HSTS_PRELOAD', False)
+ENVIRONMENT = _environment_settings['environment']
+SECRET_KEY = _environment_settings['secret_key']
+DEBUG = _environment_settings['debug']
+ALLOWED_HOSTS = _environment_settings['allowed_hosts']
+CSRF_TRUSTED_ORIGINS = _environment_settings['csrf_trusted_origins']
+SECURE_SSL_REDIRECT = _environment_settings['secure_ssl_redirect']
+SECURE_PROXY_SSL_HEADER = _environment_settings['secure_proxy_ssl_header']
+REPORT_RETENTION_DAYS = _environment_settings['report_retention_days']
+SESSION_COOKIE_SECURE = _environment_settings['session_cookie_secure']
+CSRF_COOKIE_SECURE = _environment_settings['csrf_cookie_secure']
+SECURE_HSTS_SECONDS = _environment_settings['hsts_seconds']
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _environment_settings['hsts_include_subdomains']
+SECURE_HSTS_PRELOAD = _environment_settings['hsts_preload']
+SECURE_CONTENT_TYPE_NOSNIFF = _environment_settings['secure_content_type_nosniff']
+SECURE_REFERRER_POLICY = _environment_settings['secure_referrer_policy']
+X_FRAME_OPTIONS = _environment_settings['x_frame_options']
+DEFAULT_FROM_EMAIL = _environment_settings['default_from_email']
+SECURE_CSP = {
+    'default-src': [CSP.SELF],
+    'base-uri': [CSP.SELF],
+    'object-src': [CSP.NONE],
+    'frame-ancestors': [CSP.NONE],
+    'frame-src': [CSP.NONE],
+    'form-action': [CSP.SELF],
+    'script-src': [CSP.SELF],
+    'style-src': [CSP.SELF, CSP.UNSAFE_INLINE],
+    'img-src': [CSP.SELF, 'data:', 'blob:'],
+    'font-src': [CSP.SELF, 'data:'],
+    'connect-src': [CSP.SELF],
+}
 
 
 # Application definition
@@ -108,6 +400,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -206,18 +499,101 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
-STATIC_URL = 'static/'
-STATICFILES_DIRS = [BASE_DIR / 'static']
-
-MEDIA_URL = 'media/'
+STATIC_URL = '/static/'
+PLOTLY_STATICFILES_DIR = Path(plotly.__file__).resolve().parent / 'package_data'
+if not (PLOTLY_STATICFILES_DIR / 'plotly.min.js').is_file():
+    raise ImproperlyConfigured(
+        'The Plotly JavaScript bundle is missing from the installed Plotly package.'
+    )
+STATICFILES_DIRS = [
+    BASE_DIR / 'static',
+    PLOTLY_STATICFILES_DIR,
+]
+MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
+static_root_value = os.environ.get('DJANGO_STATIC_ROOT', 'staticfiles').strip()
+if not static_root_value:
+    raise ImproperlyConfigured('DJANGO_STATIC_ROOT cannot be empty.')
+static_root = Path(static_root_value)
+STATIC_ROOT = (
+    static_root if static_root.is_absolute() else BASE_DIR / static_root
+)
+static_root_resolved = STATIC_ROOT.resolve()
+static_source_resolved = [
+    Path(source[1] if isinstance(source, tuple) else source).resolve()
+    for source in STATICFILES_DIRS
+]
+media_root_resolved = MEDIA_ROOT.resolve()
+private_report_root_resolved = (BASE_DIR / 'private_report_uploads').resolve()
+if (
+    any(
+        static_root_resolved == source
+        or static_root_resolved in source.parents
+        or source in static_root_resolved.parents
+        for source in static_source_resolved
+    )
+    or static_root_resolved == media_root_resolved
+    or static_root_resolved in media_root_resolved.parents
+    or media_root_resolved in static_root_resolved.parents
+    or static_root_resolved == private_report_root_resolved
+    or static_root_resolved in private_report_root_resolved.parents
+    or private_report_root_resolved in static_root_resolved.parents
+):
+    raise ImproperlyConfigured(
+        'DJANGO_STATIC_ROOT must not overlap static sources, MEDIA_ROOT, or '
+        'private report storage.'
+    )
+
+# Production-safe operational logging. Health data and report contents should
+# not be interpolated into application log messages.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {
+        'redact_sensitive_labels': {
+            '()': 'config.logging_filters.RedactingFilter',
+        },
+    },
+    'formatters': {
+        'healthiq': {
+            'format': '{levelname} {asctime} {name}: {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'healthiq',
+            'filters': ['redact_sensitive_labels'],
+            'level': 'DEBUG' if ENVIRONMENT == 'development' else 'INFO',
+        },
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': 'DEBUG' if ENVIRONMENT == 'development' else 'INFO',
+            'propagate': False,
+        },
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'django.security': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'HealthIQ': {
+            'handlers': ['console'],
+            'level': 'DEBUG' if ENVIRONMENT == 'development' else 'INFO',
+            'propagate': False,
+        },
+    },
+}
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+MAILERS = _environment_settings['mailers']

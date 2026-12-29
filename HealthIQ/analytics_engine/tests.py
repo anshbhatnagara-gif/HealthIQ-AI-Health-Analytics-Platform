@@ -8,7 +8,9 @@ import pandas as pd
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from health_records.models import HealthRecord
@@ -88,6 +90,40 @@ class AnalyticsRecordServicesTests(TestCase):
             get_user_records_queryset(AnonymousUser())
         with self.assertRaises(PermissionDenied):
             get_user_records_dataframe(AnonymousUser())
+
+    def test_large_owner_dataframe_uses_one_query_and_excludes_other_user(self):
+        now = timezone.now()
+        own_records = [
+            HealthRecord(
+                user=self.user,
+                record_type=HealthRecord.RecordType.HEART_RATE,
+                recorded_at=now - timedelta(minutes=index),
+                measurement_value=Decimal(str(70 + (index % 30))),
+                unit=HealthRecord.Unit.BPM,
+            )
+            for index in range(1000)
+        ]
+        HealthRecord.objects.bulk_create(own_records)
+        HealthRecord.objects.create(
+            user=self.other_user,
+            record_type=HealthRecord.RecordType.HEART_RATE,
+            recorded_at=now,
+            measurement_value=Decimal('75'),
+            unit=HealthRecord.Unit.BPM,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            dataframe = get_user_records_dataframe(
+                self.user,
+                start_date=(now - timedelta(days=2)).date(),
+                end_date=now.date(),
+            )
+
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(len(dataframe), 1000)
+        self.assertEqual(set(dataframe['record_type']), {'heart_rate'})
+        self.assertNotIn('notes', dataframe.columns)
+        self.assertNotIn('user_id', dataframe.columns)
 
     def test_date_range_includes_both_calendar_dates(self):
         start_date = timezone.localdate() - timedelta(days=5)

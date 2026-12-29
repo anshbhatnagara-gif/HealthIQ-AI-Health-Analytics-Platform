@@ -1030,7 +1030,8 @@ body {
     color: var(--healthiq-ink);
 }
 
-.report-results-table input[type="text"] {
+.report-results-table input[type="text"],
+.report-results-table input[type="date"] {
     width: 100%;
     min-width: 100px;
     height: 36px;
@@ -1040,6 +1041,16 @@ body {
     color: var(--healthiq-ink);
     background: #fff;
     font: inherit;
+}
+
+.report-source-details {
+    margin: 4px 0 0;
+    padding-left: 16px;
+}
+
+.report-source-details li {
+    margin: 2px 0;
+    overflow-wrap: anywhere;
 }
 
 .report-results-table small {
@@ -1367,6 +1378,15 @@ body {
     gap: 12px;
 }
 
+.records-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 18px;
+    flex-wrap: wrap;
+}
+
 .record-card {
     display: flex;
     align-items: center;
@@ -1536,6 +1556,7 @@ body {
 :root[data-theme="dark"] .health-form-grid input[type="date"],
 :root[data-theme="dark"] .health-form-grid input[type="number"],
 :root[data-theme="dark"] .report-results-table input[type="text"],
+:root[data-theme="dark"] .report-results-table input[type="date"],
 :root[data-theme="dark"] .report-review-section textarea {
     background: var(--healthiq-input-bg);
     color: var(--healthiq-ink);

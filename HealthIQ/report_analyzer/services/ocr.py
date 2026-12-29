@@ -72,6 +72,8 @@ class OcrLine:
     min_confidence: float | None
     avg_confidence: float | None
     low_confidence: bool
+    page_number: int | None = None
+    source_identifier: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,4 +1,6 @@
 from dataclasses import asdict, dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
 import re
 
 from .ocr import LOW_OCR_CONFIDENCE_THRESHOLD, OcrLine
@@ -158,6 +160,13 @@ class StructuredLabRow:
     uncertainty: str
     source_line: str
     ocr_source: bool = False
+    provenance: dict[str, object] | None = None
+    report_date: str | None = None
+    extraction_quality: str = 'MANUAL REVIEW REQUIRED'
+    original_value: str | None = None
+    original_unit: str | None = None
+    duplicate_warning: str = ''
+    conflict_warning: str = ''
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -252,6 +261,7 @@ def _finalize_row(
     ocr_source: bool,
     uncertainty_reasons: list[str],
     force_manual_review: bool = False,
+    provenance: dict[str, object] | None = None,
 ) -> StructuredLabRow | None:
     cleaned_name = test_name.strip()
     if not cleaned_name:
@@ -278,6 +288,24 @@ def _finalize_row(
     else:
         review_status = 'matched'
 
+    if low_conf:
+        extraction_quality = 'LOW'
+    elif force_manual_review or review_status in {
+        'missing_value',
+        'missing_unit',
+        'manual_review_required',
+        'low_confidence',
+    }:
+        extraction_quality = 'MANUAL REVIEW REQUIRED'
+    elif confidence is not None and confidence >= 0.90:
+        extraction_quality = 'HIGH'
+    elif confidence is not None:
+        extraction_quality = 'MEDIUM'
+    elif ocr_source:
+        extraction_quality = 'MEDIUM'
+    else:
+        extraction_quality = 'HIGH'
+
     return StructuredLabRow(
         test_name=cleaned_name,
         value=value,
@@ -289,6 +317,10 @@ def _finalize_row(
         uncertainty=' '.join(uncertainty_reasons),
         source_line=source_line.strip(),
         ocr_source=ocr_source,
+        provenance=provenance or {'status': 'Unavailable', 'source': 'Not provided'},
+        original_value=value,
+        original_unit=unit,
+        extraction_quality=extraction_quality,
     )
 
 
@@ -298,6 +330,7 @@ def _extract_from_table_cells(
     source_line: str,
     confidence: float | None,
     ocr_source: bool,
+    provenance: dict[str, object] | None = None,
 ) -> StructuredLabRow | None:
     if _is_header_row(cells):
         return None
@@ -388,6 +421,14 @@ def _extract_from_table_cells(
             )
             continue
 
+        if value is None and re.fullmatch(r'[A-Za-z][A-Za-z0-9.,+_-]*', cell):
+            value = cell
+            force_manual_review = True
+            uncertainty_reasons.append(
+                'Unexpected characters or text appeared in the numeric result field.'
+            )
+            continue
+
         # Handle trailing text with embedded range/flag
         if _HAS_DIGIT.search(cell) and value is not None and reference_range is None:
             parsed_ref, parsed_flag, leftover = _parse_trailing_rest(cell)
@@ -427,6 +468,7 @@ def _extract_from_table_cells(
         ocr_source=ocr_source,
         uncertainty_reasons=uncertainty_reasons,
         force_manual_review=force_manual_review,
+        provenance=provenance,
     )
 
 
@@ -435,6 +477,7 @@ def _extract_from_inline_line(
     *,
     confidence: float | None,
     ocr_source: bool,
+    provenance: dict[str, object] | None = None,
 ) -> StructuredLabRow | None:
     stripped = line.strip()
     if not stripped:
@@ -494,6 +537,7 @@ def _extract_from_inline_line(
         ocr_source=ocr_source,
         uncertainty_reasons=uncertainty_reasons,
         force_manual_review=force_manual_review,
+        provenance=provenance,
     )
 
 
@@ -511,6 +555,18 @@ def _split_row_cells(line_text: str) -> list[str] | None:
     return None
 
 
+def _is_header_line(line_text: str) -> bool:
+    cells = _split_row_cells(line_text)
+    if cells:
+        return _is_header_row(cells)
+    words = [
+        re.sub(r'[^a-z ]', '', word.strip().casefold())
+        for word in re.split(r'[\s:/]+', line_text)
+        if word.strip()
+    ]
+    return sum(word in _HEADER_WORDS for word in words) >= 2
+
+
 def _row_dedupe_key(row: dict[str, object]) -> tuple[str, str, str, str, str]:
     return (
         re.sub(r'\s+', ' ', str(row.get('test_name') or '').strip().casefold()),
@@ -521,15 +577,115 @@ def _row_dedupe_key(row: dict[str, object]) -> tuple[str, str, str, str, str]:
     )
 
 
+def _safe_decimal(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    text = re.sub(r'^(?:<=|>=|<|>|≤|≥)\s*', '', text)
+    if ',' in text:
+        return None
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite():
+        return None
+    if abs(number) > Decimal('1000000000'):
+        return None
+    return number
+
+
+def _normalize_report_date(source_line: str) -> str | None:
+    match = re.search(
+        r'\b((?:19|20)\d{2}-\d{2}-\d{2}|(?:\d{2}[/-]){2}(?:19|20)\d{2})\b',
+        source_line,
+    )
+    if not match:
+        return None
+    text = match.group(1).replace('/', '-')
+    parts = text.split('-')
+    if len(parts) == 3 and len(parts[0]) == 4:
+        try:
+            date(int(parts[0]), int(parts[1]), int(parts[2]))
+            return text
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _apply_validation_and_duplicate_flags(
+    results: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    previous: list[dict[str, object]] = []
+    for row in results:
+        uncertainty = str(row.get('uncertainty') or '').strip()
+        value = row.get('value')
+        number = _safe_decimal(value)
+        if value is not None and number is None:
+            uncertainty = (
+                f'{uncertainty} Invalid, non-finite, comma-formatted, or excessively large numeric value.'
+            ).strip()
+            row['review_status'] = 'manual_review_required'
+            row['extraction_quality'] = 'MANUAL REVIEW REQUIRED'
+
+        report_date = _normalize_report_date(str(row.get('source_line') or ''))
+        if report_date:
+            row['report_date'] = report_date
+
+        name = re.sub(r'\s+', ' ', str(row.get('test_name') or '').strip().casefold())
+        unit = str(row.get('unit') or '').strip().casefold()
+        date_key = str(row.get('report_date') or '')
+        source_key = str(
+            (row.get('provenance') or {}).get('source')
+            if isinstance(row.get('provenance'), dict)
+            else 'Unavailable'
+        )
+        value_key = str(row.get('value') or '').strip()
+        for prior in previous:
+            prior_name = re.sub(r'\s+', ' ', str(prior.get('test_name') or '').strip().casefold())
+            prior_unit = str(prior.get('unit') or '').strip().casefold()
+            prior_date = str(prior.get('report_date') or '')
+            if name and name == prior_name and unit == prior_unit and date_key == prior_date:
+                prior_source = str(
+                    (prior.get('provenance') or {}).get('source')
+                    if isinstance(prior.get('provenance'), dict)
+                    else 'Unavailable'
+                )
+                prior_value = str(prior.get('value') or '').strip()
+                if value_key == prior_value:
+                    if source_key == prior_source:
+                        row['duplicate_warning'] = (
+                            'Likely duplicate measurement from the same source; it has not been merged.'
+                        )
+                    else:
+                        row['duplicate_warning'] = (
+                            'Repeated measurement found in another source location; it has been preserved.'
+                        )
+                elif prior_value:
+                    row['conflict_warning'] = (
+                        'Conflicting values were found for the same name, unit and report date; '
+                        'manual review is required.'
+                    )
+                    row['review_status'] = 'manual_review_required'
+                    row['extraction_quality'] = 'MANUAL REVIEW REQUIRED'
+        row['uncertainty'] = uncertainty
+        previous.append(row)
+    return results
+
+
 def extract_structured_lab_results(
     extracted_text: str,
     *,
     ocr_lines: tuple[OcrLine, ...] | list[OcrLine] | None = None,
     ocr_source: bool = False,
+    provenance_by_line: dict[
+        str,
+        dict[str, object] | list[dict[str, object]],
+    ] | None = None,
+    source_format: str | None = None,
 ) -> list[dict[str, object]]:
     """Extract conservative structured medical table rows from text or spatial OCR lines."""
     results: list[dict[str, object]] = []
-    seen_keys: set[tuple[str, str, str, str, str]] = set()
 
     if ocr_lines:
         items: list[tuple[str, float | None]] = [
@@ -538,15 +694,80 @@ def extract_structured_lab_results(
             if line.text.strip()
         ]
     else:
-        items = [
-            (line, None)
-            for line in extracted_text.splitlines()
-            if line.strip()
-        ]
+        raw_lines = [line.strip() for line in extracted_text.splitlines() if line.strip()]
+        items = []
+        index = 0
+        while index < len(raw_lines):
+            line = raw_lines[index]
+            if _is_header_line(line):
+                index += 1
+                continue
+            if index + 1 < len(raw_lines):
+                next_line = raw_lines[index + 1]
+                first_next_token = next_line.split(maxsplit=1)[0]
+                next_starts_with_value = bool(
+                    _VALUE_PATTERN.fullmatch(next_line)
+                    or _ATTACHED_VALUE_UNIT_PATTERN.fullmatch(first_next_token)
+                    or _VALUE_PATTERN.fullmatch(first_next_token)
+                    or (
+                        _HAS_DIGIT.search(next_line)
+                        and not _is_non_result_label(line)
+                        and re.search(r'\d', next_line)
+                    )
+                )
+                if (
+                    not _split_row_cells(line)
+                    and next_starts_with_value
+                    and not _INLINE_LAB_PATTERN.match(line)
+                ):
+                    if '\t' in next_line:
+                        next_parts = next_line.split('\t')
+                        merged = (
+                            f'{line} {next_parts[0].strip()}\t'
+                            + '\t'.join(part.strip() for part in next_parts[1:])
+                        )
+                    else:
+                        merged = f'{line} {next_line}'
+                    items.append((merged, None))
+                    index += 2
+                    continue
+            items.append((line, None))
+            index += 1
 
+    provenance_occurrences: dict[str, int] = {}
     for line_text, confidence in items:
         if len(results) >= _MAX_STRUCTURED_ROWS:
             break
+
+        mapped_provenance = (provenance_by_line or {}).get(line_text)
+        if isinstance(mapped_provenance, list):
+            occurrence = provenance_occurrences.get(line_text, 0)
+            provenance = mapped_provenance[
+                min(occurrence, len(mapped_provenance) - 1)
+            ]
+            provenance_occurrences[line_text] = occurrence + 1
+        else:
+            provenance = mapped_provenance
+        if provenance is None and ocr_lines:
+            for line in ocr_lines:
+                if line.text == line_text:
+                    provenance = {
+                        'status': 'Available',
+                        'source': line.source_identifier or (
+                            f'PDF page {line.page_number}'
+                            if line.page_number is not None
+                            else 'Image source'
+                        ),
+                        'format': source_format or ('pdf' if line.page_number is not None else 'image'),
+                        'page_number': line.page_number,
+                    }
+                    break
+        if provenance is None:
+            provenance = {
+                'status': 'Unavailable',
+                'source': 'Not provided',
+                'format': source_format,
+            }
 
         cells = _split_row_cells(line_text)
         if cells is not None:
@@ -555,19 +776,18 @@ def extract_structured_lab_results(
                 source_line=line_text,
                 confidence=confidence,
                 ocr_source=ocr_source,
+                provenance=provenance,
             )
         else:
             row = _extract_from_inline_line(
                 line_text,
                 confidence=confidence,
                 ocr_source=ocr_source,
+                provenance=provenance,
             )
 
         if row is not None:
             row_dict = row.to_dict()
-            key = _row_dedupe_key(row_dict)
-            if key not in seen_keys:
-                seen_keys.add(key)
-                results.append(row_dict)
+            results.append(row_dict)
 
-    return results
+    return _apply_validation_and_duplicate_flags(results)

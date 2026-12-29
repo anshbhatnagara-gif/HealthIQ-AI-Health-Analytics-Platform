@@ -8,6 +8,7 @@ import docx
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 import openpyxl
+from openpyxl.utils import get_column_letter
 
 from report_analyzer.constants import (
     MAX_DOCX_PARAGRAPHS,
@@ -273,6 +274,14 @@ def _append_bounded_line(
 
 def extract_docx_text(path: str | os.PathLike) -> str:
     """Extract paragraph and table text from a validated DOCX file."""
+    text, _ = extract_docx_content(path)
+    return text
+
+
+def extract_docx_content(
+    path: str | os.PathLike,
+) -> tuple[str, dict[str, dict[str, object] | list[dict[str, object]]]]:
+    """Extract DOCX text with paragraph/table/row/column provenance."""
     file_path = os.fspath(path)
     validate_ooxml_file(file_path, expected_format='docx')
 
@@ -285,6 +294,7 @@ def extract_docx_text(path: str | os.PathLike) -> str:
         ) from error
 
     lines: list[str] = []
+    provenance_by_line: dict[str, dict[str, object] | list[dict[str, object]]] = {}
     total_chars = 0
     paragraph_count = 0
     table_count = 0
@@ -299,6 +309,20 @@ def extract_docx_text(path: str | os.PathLike) -> str:
                 )
             text = _clean_inline_text(Paragraph(child, document).text)
             total_chars = _append_bounded_line(lines, total_chars, text)
+            if text:
+                paragraph_provenance = {
+                    'status': 'Available',
+                    'source': f'DOCX paragraph {paragraph_count}',
+                    'format': 'docx',
+                    'paragraph_index': paragraph_count,
+                }
+                existing = provenance_by_line.get(text)
+                if isinstance(existing, list):
+                    existing.append(paragraph_provenance)
+                elif isinstance(existing, dict):
+                    provenance_by_line[text] = [existing, paragraph_provenance]
+                else:
+                    provenance_by_line[text] = paragraph_provenance
         elif tag == 'tbl':
             table_count += 1
             if table_count > MAX_DOCX_TABLES:
@@ -306,10 +330,11 @@ def extract_docx_text(path: str | os.PathLike) -> str:
                     f'DOCX documents must contain {MAX_DOCX_TABLES:,} tables or fewer.'
                 )
             table = Table(child, document)
-            for row in table.rows:
+            for row_index, row in enumerate(table.rows, start=1):
                 seen_cells: set[int] = set()
                 row_values: list[str] = []
-                for cell in row.cells:
+                column_indexes: list[int] = []
+                for column_index, cell in enumerate(row.cells, start=1):
                     cell_id = id(cell._tc)
                     if cell_id in seen_cells:
                         continue
@@ -317,20 +342,40 @@ def extract_docx_text(path: str | os.PathLike) -> str:
                     cell_text = _clean_inline_text(cell.text)
                     if cell_text:
                         row_values.append(cell_text)
+                        column_indexes.append(column_index)
                 if row_values:
                     # Use tabs (not pipes) so Phase 6.3 matches term-value pairs on the same line.
+                    line = '\t'.join(row_values)
                     total_chars = _append_bounded_line(
                         lines,
                         total_chars,
-                        '\t'.join(row_values),
+                        line,
                     )
+                    table_provenance = {
+                        'status': 'Available',
+                        'source': f'DOCX table {table_count}, row {row_index}',
+                        'format': 'docx',
+                        'table_index': table_count,
+                        'row_index': row_index,
+                        'column_indexes': column_indexes,
+                        'columns': list(
+                            f'C{column_index}' for column_index in column_indexes
+                        ),
+                    }
+                    existing = provenance_by_line.get(line)
+                    if isinstance(existing, list):
+                        existing.append(table_provenance)
+                    elif isinstance(existing, dict):
+                        provenance_by_line[line] = [existing, table_provenance]
+                    else:
+                        provenance_by_line[line] = table_provenance
 
     extracted = '\n'.join(lines)
     if not extracted:
         raise InvalidReportError(
             'This DOCX document does not contain any readable text.'
         )
-    return extracted
+    return extracted, provenance_by_line
 
 
 def _format_cell_value(value: object) -> str:
@@ -347,6 +392,14 @@ def _format_cell_value(value: object) -> str:
 
 def extract_xlsx_text(path: str | os.PathLike) -> str:
     """Extract cached cell values from a validated XLSX workbook in read-only mode."""
+    text, _ = extract_xlsx_content(path)
+    return text
+
+
+def extract_xlsx_content(
+    path: str | os.PathLike,
+) -> tuple[str, dict[str, dict[str, object] | list[dict[str, object]]]]:
+    """Extract XLSX text with worksheet, row and cell provenance."""
     file_path = os.fspath(path)
     validate_ooxml_file(file_path, expected_format='xlsx')
 
@@ -363,6 +416,10 @@ def extract_xlsx_text(path: str | os.PathLike) -> str:
                 )
 
             lines: list[str] = []
+            provenance_by_line: dict[
+                str,
+                dict[str, object] | list[dict[str, object]],
+            ] = {}
             total_chars = 0
             total_cells = 0
 
@@ -396,11 +453,35 @@ def extract_xlsx_text(path: str | os.PathLike) -> str:
                     ]
                     if formatted_cells:
                         # Use tabs (not pipes) so Phase 6.3 matches term-value pairs on the same line.
+                        line = '\t'.join(formatted_cells)
                         sheet_chars = _append_bounded_line(
                             sheet_lines,
                             sheet_chars,
-                            '\t'.join(formatted_cells),
+                            line,
                         )
+                        nonempty_columns = [
+                            index for index, value in enumerate(row, start=1)
+                            if _format_cell_value(value)
+                        ]
+                        cell_references = [
+                            f'{get_column_letter(column)}{row_index}'
+                            for column in nonempty_columns
+                        ]
+                        sheet_provenance = {
+                            'status': 'Available',
+                            'source': f'XLSX sheet {sheet_name}, row {row_index}',
+                            'format': 'xlsx',
+                            'worksheet': sheet_name,
+                            'row_index': row_index,
+                            'cell_references': cell_references,
+                        }
+                        existing = provenance_by_line.get(line)
+                        if isinstance(existing, list):
+                            existing.append(sheet_provenance)
+                        elif isinstance(existing, dict):
+                            provenance_by_line[line] = [existing, sheet_provenance]
+                        else:
+                            provenance_by_line[line] = sheet_provenance
 
                 if sheet_lines:
                     header_line = f'Sheet: {_clean_inline_text(sheet_name)}'
@@ -413,6 +494,6 @@ def extract_xlsx_text(path: str | os.PathLike) -> str:
                 raise InvalidReportError(
                     'This XLSX workbook does not contain any readable text or cached cell values.'
                 )
-            return extracted
+            return extracted, provenance_by_line
         finally:
             workbook.close()

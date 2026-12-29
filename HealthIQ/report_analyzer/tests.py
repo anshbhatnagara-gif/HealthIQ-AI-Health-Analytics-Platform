@@ -1,6 +1,8 @@
-from types import SimpleNamespace
-from io import BytesIO
+from datetime import timedelta
+from io import BytesIO, StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 import zipfile
 
@@ -10,9 +12,13 @@ import pymupdf
 from PIL import Image, ImageDraw, ImageFont
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase
+from django.core.files.storage import FileSystemStorage
+from django.core.management import CommandError, call_command
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from .constants import MAX_PDF_SIZE_BYTES
 from .forms import HealthReportUploadForm
@@ -20,17 +26,23 @@ from .models import HealthReport
 from .services.ocr import (
     OcrEmptyResultError,
     OcrResult,
+    OcrLine,
     OcrTimeoutError,
     OcrUnavailableError,
     get_local_ocr_model_paths,
     is_ocr_available,
 )
+from .services.table_extractor import extract_structured_lab_results
 from .services.pdf import (
     PdfProcessingError,
     PdfResourceLimitError,
     extract_pdf_text,
     process_health_report,
 )
+from .services.retention import cleanup_expired_reports
+from .services.documents import extract_docx_content, extract_xlsx_content
+from .services.processor import process_health_report as process_saved_report
+from .storage import UnsafeStoragePath, delete_storage_file, resolve_storage_path
 
 
 class SizedPdfUpload(BytesIO):
@@ -41,7 +53,29 @@ class SizedPdfUpload(BytesIO):
         self.content_type = 'application/pdf'
 
 
-class HealthReportTests(TestCase):
+class IsolatedPrivateReportStorageTestCase(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._private_storage = HealthReport._meta.get_field('file').storage
+        cls._original_private_storage_location = cls._private_storage._location
+        cls._private_storage_directory = TemporaryDirectory(
+            prefix='healthiq-test-private-reports-',
+        )
+        cls.addClassCleanup(cls._private_storage_directory.cleanup)
+        cls._private_storage._location = Path(cls._private_storage_directory.name)
+        cls._private_storage.__dict__.pop('base_location', None)
+        cls._private_storage.__dict__.pop('location', None)
+        cls.addClassCleanup(cls._restore_private_storage_location)
+
+    @classmethod
+    def _restore_private_storage_location(cls):
+        cls._private_storage._location = cls._original_private_storage_location
+        cls._private_storage.__dict__.pop('base_location', None)
+        cls._private_storage.__dict__.pop('location', None)
+
+
+class HealthReportTests(IsolatedPrivateReportStorageTestCase):
     def setUp(self):
         user_model = get_user_model()
         self.user = user_model.objects.create_user(
@@ -354,6 +388,15 @@ class HealthReportTests(TestCase):
         self.assertEqual(download_response.status_code, 200)
         self.assertEqual(download_response['Content-Type'], 'application/pdf')
         self.assertIn('attachment', download_response['Content-Disposition'])
+        for private_response in (
+            list_response,
+            detail_response,
+            download_response,
+        ):
+            self.assertIn('no-store', private_response['Cache-Control'])
+            self.assertIn('private', private_response['Cache-Control'])
+            self.assertEqual(private_response['Pragma'], 'no-cache')
+            self.assertEqual(private_response['X-Content-Type-Options'], 'nosniff')
         self.assertEqual(
             b''.join(download_response.streaming_content),
             pdf_content,
@@ -480,7 +523,7 @@ class HealthReportTests(TestCase):
         self.assertContains(response, '<strong>0</strong>', html=True)
 
 
-class MultiFormatAndLocalOcrTests(TestCase):
+class MultiFormatAndLocalOcrTests(IsolatedPrivateReportStorageTestCase):
     def setUp(self):
         user_model = get_user_model()
         self.user = user_model.objects.create_user(
@@ -690,6 +733,7 @@ class MultiFormatAndLocalOcrTests(TestCase):
         self.assertContains(detail_response, 'LDL (low-density lipoprotein)')
         self.assertContains(detail_response, '98')
         self.assertNotContains(detail_response, 'OCR uncertainty notice')
+        self.assertContains(detail_response, 'DOCX table')
 
     def test_xlsx_extracts_cached_values_without_evaluating_formulas(self):
         xlsx_bytes = self.make_xlsx_bytes(
@@ -985,7 +1029,7 @@ class MultiFormatAndLocalOcrTests(TestCase):
             self.assertEqual(resp.status_code, 404)
 
 
-class MedicalTableExtractionTests(TestCase):
+class MedicalTableExtractionTests(IsolatedPrivateReportStorageTestCase):
     def setUp(self):
         user_model = get_user_model()
         self.user = user_model.objects.create_user(
@@ -1363,7 +1407,15 @@ class MedicalTableExtractionTests(TestCase):
         for text in variants:
             with self.subTest(sample=text.splitlines()[0]):
                 rows = extract_structured_lab_results(text, ocr_source=True)
-                self.assertEqual(len(rows), 4)
+                expected_count = 5 if text.count('Blood Glucose Fasting') == 2 else 4
+                self.assertEqual(len(rows), expected_count)
+                if expected_count == 5:
+                    fasting_rows = [
+                        row for row in rows
+                        if row['test_name'] == 'Blood Glucose Fasting'
+                    ]
+                    self.assertEqual(len(fasting_rows), 2)
+                    self.assertTrue(fasting_rows[1]['duplicate_warning'])
                 by_name = {row['test_name']: row for row in rows}
                 self.assertEqual(by_name['Blood Glucose Fasting']['value'], '108.0')
                 self.assertEqual(by_name['Blood Glucose Fasting']['unit'], 'mg/dL')
@@ -1460,3 +1512,399 @@ class MedicalTableExtractionTests(TestCase):
                 self.assertEqual(rows[1]['value'], '96.80')
                 self.assertEqual(rows[1]['unit'], 'mg/dL')
                 self.assertEqual(rows[1]['review_status'], 'matched')
+
+
+@override_settings(REPORT_RETENTION_DAYS=30, ENVIRONMENT='production')
+class ReportRetentionCommandTests(IsolatedPrivateReportStorageTestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            email='retention-owner@example.test',
+            password='Retention-Test-Password-123!',
+        )
+        self.now = timezone.now()
+
+    def create_report(self, *, status, age_days):
+        report = HealthReport.objects.create(
+            user=self.user,
+            file=ContentFile(
+                b'synthetic report fixture',
+                name=f'retention-{status}-{age_days}.pdf',
+            ),
+            original_filename=f'retention-{status}-{age_days}.pdf',
+            source_format=HealthReport.SourceFormat.PDF,
+            status=status,
+        )
+        HealthReport.objects.filter(pk=report.pk).update(
+            uploaded_at=self.now - timedelta(days=age_days),
+        )
+        report.refresh_from_db()
+        return report
+
+    def test_dry_run_identifies_expired_reports_without_deleting(self):
+        expired = self.create_report(
+            status=HealthReport.Status.PROCESSED,
+            age_days=31,
+        )
+        file_path = Path(expired.file.path)
+        output = StringIO()
+
+        call_command('purge_expired_reports', dry_run=True, stdout=output)
+
+        self.assertIn('Dry run: 1 expired reports are eligible', output.getvalue())
+        self.assertTrue(HealthReport.objects.filter(pk=expired.pk).exists())
+        self.assertTrue(file_path.exists())
+
+    def test_confirmed_cleanup_removes_expired_and_preserves_ineligible_reports(self):
+        expired = self.create_report(
+            status=HealthReport.Status.FAILED,
+            age_days=31,
+        )
+        recent = self.create_report(
+            status=HealthReport.Status.PROCESSED,
+            age_days=29,
+        )
+        processing = self.create_report(
+            status=HealthReport.Status.PROCESSING,
+            age_days=60,
+        )
+        expired_path = Path(expired.file.path)
+        recent_path = Path(recent.file.path)
+        processing_path = Path(processing.file.path)
+        output = StringIO()
+
+        call_command('purge_expired_reports', confirm=True, stdout=output)
+
+        self.assertIn('Deleted 1 expired reports', output.getvalue())
+        self.assertFalse(HealthReport.objects.filter(pk=expired.pk).exists())
+        self.assertFalse(expired_path.exists())
+        self.assertTrue(HealthReport.objects.filter(pk=recent.pk).exists())
+        self.assertTrue(recent_path.exists())
+        self.assertTrue(HealthReport.objects.filter(pk=processing.pk).exists())
+        self.assertTrue(processing_path.exists())
+
+    def test_missing_expired_file_still_removes_its_metadata(self):
+        report = self.create_report(
+            status=HealthReport.Status.PROCESSED,
+            age_days=31,
+        )
+        Path(report.file.path).unlink()
+
+        counts = cleanup_expired_reports(dry_run=False, now=self.now)
+
+        self.assertEqual(counts, {'eligible': 1, 'deleted': 1, 'errors': 0})
+        self.assertFalse(HealthReport.objects.filter(pk=report.pk).exists())
+
+    def test_filesystem_failure_preserves_expired_record(self):
+        report = self.create_report(
+            status=HealthReport.Status.PROCESSED,
+            age_days=31,
+        )
+        report.raw_ocr_text = 'Synthetic OCR text must never appear in cleanup output'
+        report.save(update_fields=['raw_ocr_text'])
+        file_path = Path(report.file.path)
+        output = StringIO()
+        with patch.object(
+            report.file.storage,
+            'delete',
+            side_effect=PermissionError('Synthetic path must not be logged'),
+        ):
+            call_command(
+                'purge_expired_reports',
+                confirm=True,
+                stdout=output,
+                stderr=StringIO(),
+            )
+
+        self.assertIn('0 expired reports', output.getvalue())
+        self.assertNotIn('Synthetic OCR text', output.getvalue())
+        self.assertNotIn(str(file_path), output.getvalue())
+        self.assertTrue(HealthReport.objects.filter(pk=report.pk).exists())
+        self.assertTrue(file_path.exists())
+
+    def test_path_traversal_is_rejected_and_outside_file_is_untouched(self):
+        with TemporaryDirectory(prefix='healthiq-retention-path-test-') as sandbox:
+            root = Path(sandbox) / 'private'
+            root.mkdir()
+            outside_file = Path(sandbox) / 'outside-marker.txt'
+            outside_file.write_text('synthetic marker', encoding='utf-8')
+            storage = FileSystemStorage(location=root)
+
+            with self.assertRaises(UnsafeStoragePath):
+                delete_storage_file(storage, '../outside-marker.txt')
+
+            with self.assertRaises(UnsafeStoragePath):
+                resolve_storage_path(storage, str(outside_file))
+
+            self.assertEqual(
+                outside_file.read_text(encoding='utf-8'),
+                'synthetic marker',
+            )
+
+    def test_command_refuses_destructive_cleanup_outside_production(self):
+        with override_settings(ENVIRONMENT='development'):
+            with self.assertRaisesMessage(
+                CommandError,
+                'allowed only in production',
+            ):
+                call_command('purge_expired_reports', confirm=True)
+
+    def test_invalid_report_path_is_not_deleted_or_reported_as_success(self):
+        report = self.create_report(
+            status=HealthReport.Status.PROCESSED,
+            age_days=31,
+        )
+        HealthReport.objects.filter(pk=report.pk).update(file='../outside.txt')
+        output = StringIO()
+
+        call_command('purge_expired_reports', dry_run=True, stdout=output)
+
+        self.assertIn('0 expired reports are eligible', output.getvalue())
+        self.assertIn('1 could not be safely inspected', output.getvalue())
+        self.assertTrue(HealthReport.objects.filter(pk=report.pk).exists())
+
+
+class ExtractionReliabilityTests(IsolatedPrivateReportStorageTestCase):
+    def test_docx_multiple_paragraphs_tables_and_exact_provenance(self):
+        with TemporaryDirectory(prefix='healthiq-docx-provenance-') as temp_directory:
+            path = Path(temp_directory) / 'provenance.docx'
+            document = docx.Document()
+            document.add_paragraph('Laboratory Summary')
+            document.add_paragraph('Collected on 2026-01-10')
+            table_one = document.add_table(rows=2, cols=4)
+            table_one.cell(0, 0).text = 'Test'
+            table_one.cell(0, 1).text = 'Result'
+            table_one.cell(0, 2).text = 'Unit'
+            table_one.cell(0, 3).text = 'Range'
+            table_one.cell(1, 0).text = 'Hemoglobin'
+            table_one.cell(1, 1).text = '13.8'
+            table_one.cell(1, 2).text = 'g/dL'
+            table_one.cell(1, 3).text = '12.0 - 16.0'
+            table_two = document.add_table(rows=2, cols=3)
+            table_two.cell(0, 0).text = 'Analyte'
+            table_two.cell(0, 1).text = 'Value'
+            table_two.cell(0, 2).text = 'Reference'
+            table_two.cell(1, 0).text = 'HDL'
+            table_two.cell(1, 1).text = '55'
+            table_two.cell(1, 2).text = 'mg/dL'
+            document.save(path)
+
+            extracted, provenance = extract_docx_content(path)
+
+        row = 'Hemoglobin\t13.8\tg/dL\t12.0 - 16.0'
+        source = provenance[row]
+        if isinstance(source, list):
+            source = source[-1]
+        self.assertIn('Laboratory Summary', extracted)
+        self.assertIn(row, extracted)
+        self.assertEqual(source['table_index'], 1)
+        self.assertEqual(source['row_index'], 2)
+        self.assertEqual(source['column_indexes'], [1, 2, 3, 4])
+        self.assertEqual(source['status'], 'Available')
+
+        hdl_rows = [
+            value for line, value in provenance.items()
+            if line.startswith('HDL\t')
+            for value in (value if isinstance(value, list) else [value])
+        ]
+        self.assertEqual(len(hdl_rows), 1)
+        self.assertEqual(hdl_rows[0]['table_index'], 2)
+        self.assertEqual(hdl_rows[0]['row_index'], 2)
+
+    def test_xlsx_multiple_worksheets_blank_cells_and_exact_references(self):
+        with TemporaryDirectory(prefix='healthiq-xlsx-provenance-') as temp_directory:
+            path = Path(temp_directory) / 'provenance.xlsx'
+            workbook = openpyxl.Workbook()
+            first = workbook.active
+            first.title = 'CBC Summary'
+            first.append(['Patient', 'Hemoglobin', '13.8', 'g/dL'])
+            first.append(['', 'Platelets', '', '10^3/uL'])
+            second = workbook.create_sheet('Lipids')
+            second.append(['Test', 'Result', 'Unit'])
+            second.append(['HDL', 55, 'mg/dL'])
+            second.append(['LDL', None, 'mg/dL'])
+            workbook.save(path)
+            workbook.close()
+
+            extracted, provenance = extract_xlsx_content(path)
+
+        hdl_line = 'HDL\t55\tmg/dL'
+        hdl_source = provenance[hdl_line]
+        if isinstance(hdl_source, list):
+            hdl_source = hdl_source[-1]
+        self.assertIn('Sheet: CBC Summary', extracted)
+        self.assertIn('Sheet: Lipids', extracted)
+        self.assertEqual(hdl_source['worksheet'], 'Lipids')
+        self.assertEqual(hdl_source['row_index'], 2)
+        self.assertEqual(hdl_source['cell_references'], ['A2', 'B2', 'C2'])
+
+        platelet_provenance = [
+            value
+            for line, value in provenance.items()
+            if line.startswith('Platelets')
+            for value in (value if isinstance(value, list) else [value])
+        ]
+        self.assertEqual(len(platelet_provenance), 1)
+        self.assertEqual(platelet_provenance[0]['worksheet'], 'CBC Summary')
+        self.assertIn('B2', platelet_provenance[0]['cell_references'])
+
+    def test_image_source_provenance_is_attached(self):
+        line = OcrLine(
+            text='LDL: 98 mg/dL',
+            tokens=(),
+            min_confidence=0.94,
+            avg_confidence=0.94,
+            low_confidence=False,
+            page_number=1,
+            source_identifier='Image 1',
+        )
+        rows = extract_structured_lab_results(
+            'LDL: 98 mg/dL',
+            ocr_lines=(line,),
+            ocr_source=True,
+            source_format='png',
+        )
+        self.assertEqual(rows[0]['provenance']['source'], 'Image 1')
+        self.assertEqual(rows[0]['extraction_quality'], 'HIGH')
+
+    def test_broken_wrapped_names_and_repeated_headers_are_handled_conservatively(self):
+        rows = extract_structured_lab_results(
+            'Test Name\tResult\tUnit\n'
+            'Blood Glucose\n'
+            'Fasting\t108.0\tmg/dL\n'
+            'Test Name\tResult\tUnit\n'
+            'Hemoglobin\t13.8\tg/dL',
+            ocr_source=False,
+        )
+        names = [row['test_name'] for row in rows]
+        self.assertIn('Blood Glucose Fasting', names)
+        self.assertIn('Hemoglobin', names)
+        self.assertNotIn('Test Name', names)
+
+    def test_manual_correction_and_provenance_survive_reprocessing(self):
+        user = get_user_model().objects.create_user(
+            email='reprocess-owner@example.test',
+            password='Reprocess-Test-Password-123!',
+        )
+        report = HealthReport.objects.create(
+            user=user,
+            file=ContentFile(b'%PDF-synthetic', name='reprocess.pdf'),
+            original_filename='reprocess.pdf',
+            source_format=HealthReport.SourceFormat.PDF,
+            status=HealthReport.Status.PROCESSED,
+            extracted_text='Hemoglobin\t13.8\tg/dL',
+            reviewed_text='Hemoglobin\t14.2\tg/dL',
+            ocr_reviewed=True,
+            structured_results=[{
+                'test_name': 'Hemoglobin',
+                'value': '14.2',
+                'unit': 'g/dL',
+                'reference_range': '12.0 - 16.0',
+                'review_status': 'user_reviewed',
+                'uncertainty': 'Manually reviewed',
+                'source_line': 'Hemoglobin\t13.8\tg/dL',
+                'provenance': {
+                    'status': 'Available',
+                    'source': 'PDF page 2',
+                    'format': 'pdf',
+                    'page_number': 2,
+                },
+                'original_value': '13.8',
+                'original_unit': 'g/dL',
+            }],
+        )
+        result = SimpleNamespace(
+            text='Hemoglobin\t13.8\tg/dL',
+            page_count=2,
+            extraction_method=HealthReport.ExtractionMethod.PDF_TEXT,
+            ocr_used=False,
+            ocr_warning='',
+            raw_ocr_text='',
+            ocr_lines=(),
+        )
+        with patch(
+            'report_analyzer.services.processor.pdf_service.extract_pdf_content',
+            return_value=result,
+        ):
+            process_saved_report(report)
+
+        report.refresh_from_db()
+        self.assertEqual(report.reviewed_text, 'Hemoglobin\t14.2\tg/dL')
+        self.assertTrue(report.ocr_reviewed)
+        row = report.structured_results[0]
+        self.assertEqual(row['value'], '14.2')
+        self.assertEqual(row['unit'], 'g/dL')
+        self.assertEqual(row['review_status'], 'user_reviewed')
+        self.assertEqual(row['provenance']['page_number'], 2)
+        self.assertEqual(row['original_value'], '13.8')
+
+    def test_pdf_page_provenance_is_attached_to_extracted_rows(self):
+        line = OcrLine(
+            text='HDL\t55\tmg/dL\t40-60',
+            tokens=(),
+            min_confidence=0.96,
+            avg_confidence=0.96,
+            low_confidence=False,
+            page_number=3,
+            source_identifier='PDF page 3',
+        )
+        rows = extract_structured_lab_results(
+            'HDL\t55\tmg/dL\t40-60',
+            ocr_lines=(line,),
+            ocr_source=True,
+            source_format='pdf',
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['provenance']['page_number'], 3)
+        self.assertEqual(rows[0]['provenance']['source'], 'PDF page 3')
+        self.assertEqual(rows[0]['extraction_quality'], 'HIGH')
+
+    def test_missing_unit_and_low_confidence_require_manual_review(self):
+        low_line = OcrLine(
+            text='Hemoglobin: 13.8',
+            tokens=(),
+            min_confidence=0.70,
+            avg_confidence=0.70,
+            low_confidence=True,
+        )
+        rows = extract_structured_lab_results(
+            'Hemoglobin: 13.8',
+            ocr_lines=(low_line,),
+            ocr_source=True,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['extraction_quality'], 'LOW')
+        self.assertIn('Low OCR confidence', rows[0]['uncertainty'])
+
+    def test_invalid_numeric_value_is_not_silently_accepted(self):
+        rows = extract_structured_lab_results(
+            'Glucose\tInfinity\tmg/dL',
+            ocr_source=False,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['review_status'], 'manual_review_required')
+        self.assertIn('Invalid', rows[0]['uncertainty'])
+
+    def test_duplicate_and_conflict_decisions_preserve_all_rows(self):
+        text = (
+            'HDL\t55\tmg/dL\t40-60\n'
+            'HDL\t55\tmg/dL\t40-60\n'
+            'HDL\t58\tmg/dL\t40-60'
+        )
+        rows = extract_structured_lab_results(text, ocr_source=False)
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(rows[1]['duplicate_warning'])
+        self.assertTrue(rows[2]['conflict_warning'])
+        self.assertEqual(rows[2]['extraction_quality'], 'MANUAL REVIEW REQUIRED')
+
+    def test_comparator_decimal_and_unavailable_provenance_are_preserved(self):
+        rows = extract_structured_lab_results(
+            'Glucose\t<= 103.25\tmg/dL\t< 140',
+            ocr_source=False,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['value'], '<= 103.25')
+        self.assertEqual(rows[0]['unit'], 'mg/dL')
+        self.assertEqual(
+            rows[0]['provenance']['status'],
+            'Unavailable',
+        )

@@ -194,7 +194,7 @@ def get_user_records_dataframe(
         end_date=end_date,
         record_type=record_type,
     )
-    rows = records.values(
+    rows = records.order_by('recorded_at', 'pk').values(
         'id',
         'record_type',
         'recorded_at',
@@ -245,7 +245,7 @@ def get_user_records_dataframe_for_ranges(
     if not has_unbounded and ranges:
         records = records.filter(combined_q)
 
-    rows = records.values(
+    rows = records.order_by('recorded_at', 'pk').values(
         'id',
         'record_type',
         'recorded_at',

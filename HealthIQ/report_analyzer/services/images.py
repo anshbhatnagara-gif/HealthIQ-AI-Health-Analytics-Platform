@@ -181,6 +181,18 @@ def extract_image_content(
         raise OcrEmptyResultError(
             'No readable text could be extracted from this image via local OCR.'
         )
+    sourced_lines = tuple(
+        OcrLine(
+            text=line.text,
+            tokens=line.tokens,
+            min_confidence=line.min_confidence,
+            avg_confidence=line.avg_confidence,
+            low_confidence=line.low_confidence,
+            page_number=1,
+            source_identifier='Image 1',
+        )
+        for line in ocr_result.lines
+    )
     warning = (
         _OCR_LOW_CONFIDENCE_WARNING
         if ocr_result.low_confidence
@@ -191,7 +203,7 @@ def extract_image_content(
         page_count=1,
         ocr_warning=warning,
         raw_ocr_text=ocr_result.raw_text,
-        ocr_lines=ocr_result.lines,
+        ocr_lines=sourced_lines,
     )
 
 

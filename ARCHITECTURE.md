@@ -45,7 +45,7 @@ flowchart TD
 | `/admin/` | `django.contrib.admin` | Django admin site |
 | `/accounts/login/`, `/accounts/signup/` | `allauth.account.views` | Custom-templated login & signup (`HealthIQSignupForm`) |
 | `/accounts/` | `allauth.account.urls` | Verification, password reset/change endpoints |
-| `/` | `accounts.urls` | `/dashboard/`, profile, edit profile, settings, logout, verification endpoints |
+| `/` | `accounts.urls` | `/dashboard/`, profile, edit profile, settings, data export, confirmed account deletion, logout, verification endpoints |
 | `/health-profile/` | `health_profiles.urls` | Health profile view & edit |
 | `/health-records/` | `health_records.urls` | Health record list, add, detail, edit, delete |
 | `/health-reports/` | `report_analyzer.urls` | Upload, list, detail, review text, review results, download, delete |
@@ -58,6 +58,7 @@ flowchart TD
 - Custom `User` model (`AUTH_USER_MODEL = 'accounts.User'`) authenticating by `email` (no `username` field).
 - Stores `full_name`, `profile_photo` (`ImageField`), `terms_accepted_at`, `privacy_accepted_at`.
 - `dashboard` view aggregates `analytics_engine` chart payloads, period insights, record totals, and owner-scoped `HealthReport` count.
+- `services/data_lifecycle.py` builds a versioned owner-only JSON export in memory and performs confirmed account deletion with prevalidated file cleanup. Export excludes credentials, report files, OCR text, and structured OCR results.
 
 ### `health_profiles`
 - `HealthProfile` model (`OneToOneField` to `User`) storing demographics, anthropometrics (`height_cm`, `weight_kg`), `blood_group`, allergies, conditions, and medications.
@@ -93,6 +94,7 @@ flowchart TD
   - `documents.py`: ZIP-bomb, encryption, macro (`vbaProject.bin` / `macroEnabled`), and `defusedxml` XXE validation; `python-docx` paragraph/table extraction; `openpyxl` (`read_only=True, data_only=True`) cached-value extraction formatted with tabs (`\t`).
   - `table_extractor.py`: Deterministic structured lab row extractor supporting `\t`, `|`, wide-space, and inline space-separated rows, numbered prefixes, attached units (`5%`, `96.80mg/dL`), inequality/phrase reference ranges (`< 100`, `Less than 200`, `4.0% - 6.0%`), `H`/`L` flags, deduplication, and explicit `manual_review_required` flagging for unrecognized units (e.g., `7p/6`).
   - `processor.py`: Orchestrates format routing, saves `raw_ocr_text`, `extracted_text`, `structured_results`, `extraction_method`, `ocr_used`, `ocr_warning`, and `status`.
+- `services/retention.py` and `management/commands/purge_expired_reports.py`: Optional age-based cleanup, disabled by default, dry-run supported, `PROCESSING` reports excluded, and destructive execution gated behind `--confirm` in production.
 
 ---
 
@@ -235,3 +237,39 @@ erDiagram
    - Streams the original file from `PrivateReportStorage` with `as_attachment=True`, sanitized `filename`, validated MIME type from `MIME_TYPES_BY_FORMAT`, and `X-Content-Type-Options: nosniff`.
 5. **`POST /health-reports/delete/<pk>/`**
    - CSRF-protected, POST-only. Deletes the private file first (aborting DB deletion on `OSError`), then deletes the `HealthReport` row.
+
+## 6. Personal Data Lifecycle
+
+- `GET /accounts/settings/export/` returns an attachment-only schema-versioned JSON response scoped to `request.user`, with `no-store` cache headers. Export fields are explicitly selected; passwords/tokens, profile-photo bytes, private report files, OCR text, and structured OCR results are excluded.
+- `GET /accounts/settings/delete/` displays confirmation only. `POST /accounts/settings/delete/` requires CSRF and the exact text `DELETE`; service-level user locking and ownership-scoped report selection prevent a client-supplied user identifier from changing the target. Private files are path-validated before removal.
+- `purge_expired_reports --dry-run` reports eligible counts without deleting files or rows. Cleanup is disabled when `DJANGO_REPORT_RETENTION_DAYS` is zero, and actual deletion is an operator-triggered production-only command. No scheduler is configured.
+- The filesystem and SQL transaction are not atomic together. A failure during deletion may leave the account/database intact after some already-removed files; no secure-erasure or backup-expiration guarantee is made.
+
+## 7. Report Traceability and Review Reliability
+
+- `structured_results` JSON rows include the extracted value/unit, original value/unit, review status, confidence label, uncertainty reason, source line, report date, and owner-private provenance metadata.
+- PDF extraction associates native/OCR lines with PDF page numbers. Images associate OCR lines with image source `Image 1`. DOCX extraction associates text with paragraph or table/row/column metadata. XLSX extraction associates rows with worksheet names and cell references.
+- Provenance is never invented: rows with unavailable source metadata explicitly carry `status=Unavailable`.
+- Confidence labels are derived from explicit OCR scores and extraction ambiguity rules. Missing units, ambiguous values, malformed numbers, OCR low confidence and unrecognized units require manual review.
+- Duplicate/conflict processing is post-extraction and non-destructive. It preserves all rows, compares name/unit/report-date pairs, and flags exact source duplicates, repeated values in different locations, and conflicting values.
+- Reprocessing snapshots manual text/results before extraction and restores manual row values/`user_reviewed` status. Original extracted values/units and provenance remain available inside the row JSON.
+- Synthetic DOCX and XLSX provenance tests verify paragraphs, tables, rows, columns, worksheet names, and cell references. Repeated identical source lines retain separate source-location entries instead of collapsing provenance.
+- The report detail UI renders readable source details beside every structured row. PDF pages and image indices are shown when available; DOCX and XLSX structural locations are shown without direct navigation claims.
+
+## 8. Analytics Performance and Scaling
+
+- Analytics record queries are owner-scoped and return only chart-required columns through `values()`. Dashboard analytics reuse one normalized DataFrame for chart, insight, trend and comparison calculations.
+- Custom period ranges are combined into one SQL query with owner/type/date filtering when the dashboard shares a prefetched range.
+- Chart rolling averages use Pandas vectorized `Series.rolling()` instead of constructing and processing an additional trend DataFrame.
+- Health-record list responses use Django `Paginator` with 25 rows per page and deterministic `recorded_at`, `created_at`, and `pk` ordering.
+- `HealthRecord` includes owner/date and owner/type/date indexes for the primary analytics and list access patterns. Migration `0002_healthrecord_hr_user_recorded_idx_and_more.py` creates these indexes; it is not applied by test or verification commands.
+- Analytics are not cached because invalidation across all health-record create/update/delete paths cannot guarantee privacy and freshness. Synthetic large-dataset tests verify one SQL query for a 1,000-row owner DataFrame and stable 25-row pagination.
+
+## 9. Production Operations
+
+- `config/health.py` provides `GET /healthz/`; it executes `SELECT 1` and returns only generic ready/degraded status with `no-store` caching.
+- `config/views.py` provides generic 400/403/404/500 handlers backed by templates under `templates/errors/`.
+- `config/settings.py` configures separate development/production console log levels and a credential-redaction logging filter.
+- Static and media roots are separate; private report storage remains outside `MEDIA_ROOT`.
+- WSGI and ASGI entry points remain `config.wsgi:application` and `config.asgi:application`.
+- [DEPLOYMENT.md](DEPLOYMENT.md) documents provider-neutral HTTPS, proxy, backup, migration, static, server, monitoring and rollback procedures.

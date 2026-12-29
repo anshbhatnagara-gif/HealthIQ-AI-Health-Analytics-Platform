@@ -26,6 +26,7 @@ This document distinguishes accurately between **implemented**, **partially impl
   - Blood Glucose (`mg/dL`)
   - Body Temperature (`°C` or `°F`)
 - Rejection of future `recorded_at` timestamps.
+- Owner-scoped health-record list pagination (25 records per page) with deterministic ordering.
 
 ### Descriptive Analytics Engine (`analytics_engine`)
 - Date-range filtering with validation (`AnalyticsDateRangeForm`).
@@ -35,6 +36,10 @@ This document distinguishes accurately between **implemented**, **partially impl
 - Recording cadence (`active_days`, `median_gap_days`).
 - First-vs-latest chronological trend summaries.
 - Interactive Plotly line charts embedded via `json_script`.
+- Owner-filtered analytics fetch one column-limited DataFrame and reuse it across chart/trend/comparison calculations.
+- Vectorized chart rolling averages avoid repeated trend DataFrame reconstruction.
+- Synthetic 1,000-record benchmark coverage verifies one owner-scoped analytics SQL query and stable pagination.
+- Analytics are not cached to avoid stale or cross-user sensitive analytics; cache invalidation was not deemed reliable enough.
 
 ### Multi-Format Medical Report Upload & Local OCR (`report_analyzer`)
 - Supported formats with magic-byte + structural validation:
@@ -54,7 +59,13 @@ This document distinguishes accurately between **implemented**, **partially impl
   - Inequality and phrase reference ranges (`< 100`, `4.0 - 6.0`, `4.0% - 6.0%`, `Less than 200`)
   - Abnormal flags (`H`, `L`, `HIGH`, `LOW`, `CRIT`, `CRITICAL`, `*`)
   - Unrecognized OCR unit preservation (e.g., `7p/6` kept verbatim and marked `manual_review_required`, never silently converted)
-  - Empty-row removal and duplicate deduplication
+  - Empty-row removal, duplicate/conflict warnings, and provenance-preserving repeat measurements
+- Phase 8.2 source and review metadata:
+  - PDF page provenance, image source identifiers, DOCX paragraph/table/row/column provenance, and XLSX worksheet/cell references when available.
+  - Explicit `HIGH`, `MEDIUM`, `LOW`, or `MANUAL REVIEW REQUIRED` extraction quality labels.
+  - Decimal/range validation for extracted values and ISO report-date correction.
+  - Duplicate/conflict detection that preserves every source row; incompatible units and dates are never merged.
+  - Manual corrections and provenance remain attached to rows, and reprocessing preserves manually reviewed values.
 - Clear OCR status labels: `OCR completed`, `OCR completed with warnings`, `Manual review required`, `OCR unavailable`, `OCR failed`, `Not used`.
 - Owner-scoped editable **Extracted Lab Results** table (`POST /health-reports/review-results/<pk>/`) and raw text review (`POST /health-reports/review/<pk>/`) that never alter `raw_ocr_text` or `extracted_text`.
 - Attachment-only downloads with validated MIME type and `X-Content-Type-Options: nosniff`.
@@ -68,16 +79,16 @@ This document distinguishes accurately between **implemented**, **partially impl
   - Cholesterol, HDL, LDL, Triglycerides
   - Hemoglobin, HbA1C (hemoglobin A1C)
 - **Phase 6.2 Health Value Explanations:** Neutral explanations on `health_record_detail.html` excluding private notes and internal IDs.
-- **Phase 6.3 / 6.4 Report Explanations:** Consumes matched or user-reviewed structured lab rows (or extracted text fallback). Separates distinct tests sharing a glossary concept (e.g., `Blood Glucose Fasting` vs. `Blood Glucose PP (2 Hours)`), maps `Estimated Average Glucose` and `HbA1C` to their own entries, refuses to explain uncertain/low-confidence values, displays OCR uncertainty notices, keeps page provenance explicitly unavailable, and preserves educational disclaimers.
+- **Phase 6.3 / 6.4 Report Explanations:** Consumes matched or user-reviewed structured lab rows (or extracted text fallback). Separates distinct tests sharing a glossary concept (e.g., `Blood Glucose Fasting` vs. `Blood Glucose PP (2 Hours)`), maps `Estimated Average Glucose` and `HbA1C` to their own entries, refuses to explain uncertain/low-confidence values, displays OCR uncertainty notices, preserves source references when available and preserves educational disclaimers. PDF rows can identify a page number and image rows can identify an image/source index; DOCX provenance identifies paragraph, table, row and column structure, and XLSX provenance identifies worksheet, row and cell references. This is structural/page-level provenance, not pixel-level visual coordinates. When a source location cannot be established, the implementation explicitly marks provenance unavailable. Extraction confidence describes extraction ambiguity, not medical certainty.
 
 ---
 
 ## Partially Implemented Features
 
 - **Email Delivery:** Verification and password-reset flows are implemented via `django-allauth`, but `MAILERS` uses Django's `console.EmailBackend` (SMTP is not configured).
-- **Page-Level Provenance:** PDF OCR tracks which page numbers used OCR inside `ocr_warning`, but `ReportExplanationEntry.page_number` remains `None` because extracted/reviewed text is stored as flat text.
+- **Per-Entry Explanation Navigation:** Structured rows display readable PDF/DOCX/XLSX/image source references, but report explanations do not yet create direct page/cell hyperlinks or PDF navigation.
 - **Complex Table Layouts:** Standard row-aligned tables extract reliably, while severely skewed photos, dual-column side-by-side lab panels, or wrapped multi-line cell labels may require manual editing in the review table.
-- **Production Static & Chart Hosting:** Dashboard charts currently load `plotly-4.1.1.min.js` from Plotly's CDN rather than bundled local static assets.
+- **External Production Operations:** HTTPS hosting, SMTP delivery, database migration application, backups and a production WSGI/ASGI server require deployment-specific configuration.
 
 ---
 
@@ -91,7 +102,7 @@ This document distinguishes accurately between **implemented**, **partially impl
 
 ## Future Roadmap
 
-- Configure production SMTP email, PostgreSQL, WSGI/ASGI deployment, and local Plotly.js asset hosting.
+- Configure production SMTP email and, if required, PostgreSQL plus a managed WSGI/ASGI deployment.
 - Move report OCR processing to an asynchronous background queue (e.g., Celery or Django Q).
 - Expand the curated Phase 6.1 glossary with additional routine lab analytes (e.g., creatinine, TSH, CBC components).
 - Add page-indexed extraction storage so report explanations can link directly to source page numbers.

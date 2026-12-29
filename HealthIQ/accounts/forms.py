@@ -98,3 +98,22 @@ class ProfileEditForm(forms.ModelForm):
 
         photo.seek(0)
         return photo
+
+
+class AccountDeletionForm(forms.Form):
+    confirmation = forms.CharField(
+        max_length=16,
+        label='Type DELETE to confirm',
+        widget=forms.TextInput(
+            attrs={
+                'autocomplete': 'off',
+                'required': True,
+            }
+        ),
+    )
+
+    def clean_confirmation(self):
+        confirmation = self.cleaned_data['confirmation'].strip()
+        if confirmation != 'DELETE':
+            raise forms.ValidationError('Enter DELETE exactly to confirm.')
+        return confirmation

@@ -62,7 +62,15 @@ HealthIQ performs all OCR and document parsing **locally on-device** with zero e
   - `auth.js`: Auth form helpers.
   - `health_records.js`: Dynamic form field toggling by record type.
   - `analytics_dashboard.js`: Reads `json_script` payloads and renders interactive Plotly charts.
-- **Plotly.js CDN (`4.1.1`):** Loaded via `<script src="https://cdn.plot.ly/plotly-4.1.1.min.js" defer></script>` on `templates/dashboard.html`.
+
+## Production Operations
+
+- Django console logging with a credential-label redaction filter.
+- `GET /healthz/` minimal database readiness endpoint.
+- Generic custom 400/403/404/500 templates.
+- WSGI (`config.wsgi:application`) and ASGI (`config.asgi:application`) entry points.
+- Provider-neutral static collection and reverse-proxy guidance in [DEPLOYMENT.md](DEPLOYMENT.md).
+- **Local Plotly.js Bundle:** Plotly.js is supplied from the installed Python package's `package_data` directory and collected as a same-origin static asset. No external Plotly CDN is required.
 
 ---
 
