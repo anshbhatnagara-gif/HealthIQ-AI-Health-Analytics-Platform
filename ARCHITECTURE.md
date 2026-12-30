@@ -289,14 +289,13 @@ erDiagram
 - `HealthRecord` includes owner/date and owner/type/date indexes for the primary analytics and list access patterns. Migration `0002_healthrecord_hr_user_recorded_idx_and_more.py` creates these indexes; it is not applied by test or verification commands.
 - Analytics are not cached because invalidation across all health-record create/update/delete paths cannot guarantee privacy and freshness. Synthetic large-dataset tests verify one SQL query for a 1,000-row owner DataFrame and stable 25-row pagination.
 
-## 9. Production Operations
+## 9. Production Operations (Phase 12 Infrastructure Foundation)
 
-- `config/health.py` provides `GET /healthz/`; it executes `SELECT 1` and returns only generic ready/degraded status with `no-store` caching.
-- `config/views.py` provides generic 400/403/404/500 handlers backed by templates under `templates/errors/`.
-- `config/settings.py` configures separate development/production console log levels and a credential-redaction logging filter.
-- Static and media roots are separate; private report storage and private ML model storage remain outside `MEDIA_ROOT`.
-- WSGI and ASGI entry points remain `config.wsgi:application` and `config.asgi:application`.
-- [DEPLOYMENT.md](DEPLOYMENT.md) documents provider-neutral HTTPS, proxy, backup, migration, static, server, monitoring and rollback procedures.
+- **Database:** `config/settings.py` defaults to SQLite for local dev and configures PostgreSQL (`django.db.backends.postgresql` via `psycopg`) when `DJANGO_DB_ENGINE=postgresql`, with mandatory credential/SSL/port validation.
+- **Static & Private Storage:** `WhiteNoiseMiddleware` serves compressed static assets (`CompressedManifestStaticFilesStorage` in production). `PRIVATE_REPORTS_ROOT` and `ML_MODELS_ROOT` support VPS environment overrides (`DJANGO_PRIVATE_REPORTS_ROOT`, `DJANGO_ML_MODELS_ROOT`) and remain strictly separated from `STATIC_ROOT` and `MEDIA_ROOT`.
+- **Health & Logging:** `GET /healthz/` probes database connectivity (`SELECT 1`) and essential private storage roots, returning only generic `{"status": "ok"}` (`200`) or `{"status": "degraded"}` (`503`) with `no-store`. Logging supports `DJANGO_LOG_FORMAT=text|json` with extended `RedactingFilter`.
+- **VPS Templates & CI (No Docker):** `deploy/gunicorn.conf.py`, `deploy/nginx/healthiq.conf`, `deploy/systemd/healthiq-*.{service,timer}`, `HealthIQ/scripts/{backup,restore}_postgres.py`, and `.github/workflows/ci.yml`.
+- **Status:** Prepared and unit-tested locally with synthetic data; not deployed to a live server.
 
 ## 10. Local Machine Learning Pipeline
 

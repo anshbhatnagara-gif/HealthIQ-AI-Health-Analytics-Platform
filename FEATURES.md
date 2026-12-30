@@ -6,6 +6,16 @@ This document distinguishes accurately between **implemented**, **partially impl
 
 ## Implemented Features
 
+### Production Infrastructure Foundation (Phase 12 — Linux VPS, No Docker)
+- **PostgreSQL Support:** Configurable `DJANGO_DB_ENGINE=postgresql` with `psycopg[binary]`, health checks, persistent connections, SSL enforcement, and fail-safe missing-setting validation (SQLite preserved for local development).
+- **WSGI, Reverse Proxy & systemd:** Reference templates for Gunicorn, Nginx, and hardened systemd units/backup timers under `deploy/`.
+- **Static Asset Optimization:** WhiteNoise middleware with gzip/brotli compression and manifest-based hashing in production.
+- **Backup & Restore Utilities:** `HealthIQ/scripts/backup_postgres.py` (timestamped `pg_dump`, SHA-256 manifest, `pg_restore --list`, retention pruning) and `restore_postgres.py` (integrity verification, explicit `--confirm-target`, `--dry-run`).
+- **Health Checks & Logging:** Enhanced `/healthz/` probing DB + essential private storage roots without leaking details; optional JSON logging and extended credential redaction.
+- **Automated CI:** GitHub Actions workflow (`.github/workflows/ci.yml`) covering dependency install, Django checks, synthetic `--deploy` check, migration dry-run, compilation, whitespace check, and full test suite.
+
+- **Phase 13 QA & Release Certification:** End-to-end synthetic QA across auth, profiles, records, analytics, multi-format reports, ML lifecycle, AI insights, security headers, XSS escaping, and owner isolation verified locally. Live VPS deployment, database cutover, and async job queues remain out of scope for Phase 13.
+
 ### Accounts & Authentication (`accounts`)
 - Email-only custom `User` model (`USERNAME_FIELD = 'email'`, no username).
 - Signup with full name and Terms of Use / Privacy Policy acceptance timestamps (`HealthIQSignupForm`).

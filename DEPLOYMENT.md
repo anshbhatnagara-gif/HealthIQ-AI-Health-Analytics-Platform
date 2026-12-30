@@ -1,115 +1,139 @@
-# HealthIQ Production Deployment Guide
+# HealthIQ Production Deployment Guide (Traditional Linux VPS — No Docker)
 
-This guide describes a provider-neutral Django deployment. HealthIQ is not
-deployed to a live service by this repository workflow.
+This guide describes a provider-neutral Linux VPS deployment using
+**PostgreSQL**, **Gunicorn**, **WhiteNoise**, **Nginx**, and **systemd**.
+HealthIQ is **not** deployed to a live service by this repository workflow, and
+no Docker / Kubernetes configuration is used.
 
-## 1. Required configuration
+---
 
-Set `DJANGO_ENV=production`, `DJANGO_SECRET_KEY`, and explicit
-`DJANGO_ALLOWED_HOSTS`. The secret key must be high-entropy and supplied only
-by the deployment secret manager. Set HTTPS-trusted origins and the production
-SMTP backend. Use `.env.example` as a variable-name reference only; do not
-commit real secrets.
+## 1. Required Production Configuration
 
-Production defaults secure cookies and HTTPS redirects on. HSTS is disabled
-until HTTPS and every subdomain are verified. Enable HSTS incrementally with
-`DJANGO_SECURE_HSTS_SECONDS`, include-subdomains and preload only after a
-stable HTTPS deployment.
+Set environment variables via `/etc/healthiq/healthiq.env` (owned by
+`root:healthiq`, mode `0640`) or a secret manager. Use `.env.example` as a
+variable-name reference only; never commit real secrets.
 
-## 2. Database and migration preparation
+Key production variables:
+- `DJANGO_ENV=production` (`DEBUG` defaults off and `DJANGO_DEBUG=true` is rejected)
+- `DJANGO_SECRET_KEY` (random, ≥ 50 chars, high character variety)
+- `DJANGO_ALLOWED_HOSTS` (explicit comma-separated hostnames; `*` is rejected)
+- `DJANGO_CSRF_TRUSTED_ORIGINS` (HTTPS origins only)
+- `DJANGO_DB_ENGINE=postgresql` with `DJANGO_DB_NAME`, `DJANGO_DB_USER`,
+  `DJANGO_DB_PASSWORD`, `DJANGO_DB_HOST`, `DJANGO_DB_PORT=5432`,
+  `DJANGO_DB_SSLMODE=require` (or `verify-full`), `DJANGO_DB_CONN_MAX_AGE=60`
+- `DJANGO_EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`,
+  `DJANGO_EMAIL_HOST`, `DJANGO_EMAIL_PORT=587`, `DJANGO_EMAIL_USE_TLS=true`,
+  `DJANGO_DEFAULT_FROM_EMAIL`, `DJANGO_EMAIL_HOST_USER`, `DJANGO_EMAIL_HOST_PASSWORD`
+- `DJANGO_PRIVATE_REPORTS_ROOT=/var/lib/healthiq/private_report_uploads`
+- `DJANGO_ML_MODELS_ROOT=/var/lib/healthiq/private_ml_models`
+- `DJANGO_STATIC_ROOT=/var/www/healthiq/staticfiles`
+- `DJANGO_LOG_FORMAT=json` and `DJANGO_LOG_LEVEL=INFO`
+- `DJANGO_REPORT_RETENTION_DAYS=0` (or positive integer to enable manual purge)
 
-The current SQLite configuration is suitable for local development and small
-deployments. Before a production migration:
+Local development continues to default to SQLite (`DJANGO_DB_ENGINE=sqlite`).
 
+---
+
+## 2. Database & Migration Preparation
+
+Before running migrations in production:
 1. Stop application writes or schedule a maintenance window.
-2. Back up the SQLite file and private media/report-storage directory.
-3. Restore the backup to a test environment and verify it.
+2. Back up PostgreSQL (using `HealthIQ/scripts/backup_postgres.py`) and private storage.
+3. Verify the backup with `HealthIQ/scripts/restore_postgres.py --dry-run`.
 4. Run `python manage.py check --deploy`.
 5. Run `python manage.py makemigrations --check --dry-run`.
 6. Review `python manage.py showmigrations`.
-7. Run `python manage.py migrate` with deployment credentials.
-8. Run deployment checks and verify `/healthz/`.
+7. Run `python manage.py migrate` during the controlled maintenance window.
+8. Verify `/healthz/`.
 
-Phase 8.3 adds health-record owner/date and owner/type/date indexes. Existing
-database data is not modified or inspected by this repository's test workflow.
-The migration must be applied by the deployment operator, never by local tests.
+---
 
-For PostgreSQL or another database, introduce a tested database adapter,
-provider-specific connection settings and a staged migration plan. Do not
-change database settings without an explicit data migration and backup plan.
+## 3. Static Assets (WhiteNoise + Nginx)
 
-## 3. Static assets
+Production uses `whitenoise.middleware.WhiteNoiseMiddleware` with
+`CompressedManifestStaticFilesStorage` (gzip/brotli compression and hashed
+filenames). Run:
 
-Collect static files before starting the application:
-
-```powershell
+```bash
 python manage.py collectstatic --noinput
 ```
 
-`STATIC_ROOT` must be separate from source static files, `MEDIA_ROOT`, and
-private report storage. Serve `/static/` through the reverse proxy or static
-file server. Set long-lived immutable caching only for hashed assets, but
-verify asset filenames before applying immutable cache rules.
+`DJANGO_STATIC_ROOT` must never overlap `static/`, `MEDIA_ROOT`,
+`PRIVATE_REPORTS_ROOT`, or `ML_MODELS_ROOT`. Serve `/static/` via Nginx (see
+`deploy/nginx/healthiq.conf`).
 
-Use the existing same-origin local Plotly bundle and application CSS/JavaScript.
-Do not expose `private_report_uploads/` or `MEDIA_ROOT` as public static roots.
+---
 
-## 4. HTTPS and reverse proxy
+## 4. Gunicorn, systemd & Nginx
 
-Terminate HTTPS at the trusted reverse proxy or hosting platform. Forward
-requests to WSGI or ASGI:
+Reference templates live under `deploy/`:
+- `deploy/gunicorn.conf.py` — WSGI server config (Unix socket, timeouts, PHI-safe access log format)
+- `deploy/systemd/healthiq-gunicorn.service` — hardened systemd service unit
+- `deploy/systemd/healthiq-backup.service` & `deploy/systemd/healthiq-backup.timer` — daily backup timer
+- `deploy/nginx/healthiq.conf` — HTTPS termination, `client_max_body_size 105M`, static alias, explicit deny on private storage paths, and `X-Forwarded-Proto` override
 
-- WSGI: `config.wsgi:application`
-- ASGI: `config.asgi:application`
+Only set `DJANGO_TRUST_PROXY_SSL_HEADER=true` when Nginx overwrites any
+client-supplied `X-Forwarded-Proto` and direct access to Gunicorn is blocked.
 
-Use a standard production server such as Gunicorn or an approved ASGI server.
-No server package is added by Phase 8.4.
+---
 
-Only enable `DJANGO_TRUST_PROXY_SSL_HEADER=true` if the proxy removes
-client-supplied `X-Forwarded-Proto` and sets it itself. Direct Django access
-must be blocked. Configure `ALLOWED_HOSTS` and HTTPS `CSRF_TRUSTED_ORIGINS`
-explicitly.
+## 5. Health Monitoring & Logging
 
-## 5. Health monitoring
+- `GET /healthz/` probes database connectivity (`SELECT 1`) and essential private
+  storage roots (`PRIVATE_REPORTS_ROOT`, `ML_MODELS_ROOT`). Returns HTTP `200`
+  `{"status": "ok"}` or HTTP `503` `{"status": "degraded"}` with `Cache-Control: no-store`.
+  No internal paths, credentials, user data, or exception text are returned.
+- Logs emit to stdout/stderr for `journald` / log shippers. Set
+  `DJANGO_LOG_FORMAT=json` for structured JSON logs. `RedactingFilter` scrubs
+  passwords, bearer tokens, secret keys, and database URL passwords.
 
-`GET /healthz/` returns HTTP 200 and `{"status":"ok"}` when the database
-responds. It returns HTTP 503 and `{"status":"degraded"}` if the database
-read fails. It returns no credentials, paths, user data or exception details.
-Configure a load balancer or scheduler to send GET requests only.
+---
 
-The health endpoint is not an application-wide dependency check. Add provider
-or storage checks separately if private-file availability is also operationally
-required.
+## 6. PostgreSQL Backup & Restore
 
-## 6. Backup and recovery
+**Backup (`HealthIQ/scripts/backup_postgres.py`):**
+```bash
+python HealthIQ/scripts/backup_postgres.py \
+  --backup-dir /var/backups/healthiq/postgres \
+  --retention-days 14
+```
+Creates a timestamped custom-format `pg_dump` file (`0600` permissions), writes
+a `.sha256.json` manifest, validates integrity via SHA-256 and `pg_restore --list`,
+and prunes expired backups. Also back up:
+- `/var/lib/healthiq/private_report_uploads/`
+- `/var/lib/healthiq/private_ml_models/`
+- `/var/lib/healthiq/media/profile_photos/`
 
-Back up:
+**Restore (`HealthIQ/scripts/restore_postgres.py`):**
+```bash
+# Always dry-run first:
+python HealthIQ/scripts/restore_postgres.py \
+  /var/backups/healthiq/postgres/healthiq_pg_YYYYMMDDTHHMMSSZ.dump \
+  --confirm-target healthiq_prod --dry-run
 
-- The SQLite database or production database.
-- `MEDIA_ROOT/profile_photos/` and private report storage.
-- Static assets can be regenerated, but retain the release artifact.
-- Environment-variable names and secret-manager references; never back up
-  plaintext secrets in application source or public storage.
+# Actual restore (explicit confirmation required):
+python HealthIQ/scripts/restore_postgres.py \
+  /var/backups/healthiq/postgres/healthiq_pg_YYYYMMDDTHHMMSSZ.dump \
+  --confirm-target healthiq_prod --clean
+```
 
-For rollback:
+---
 
-1. Stop writes and preserve a fresh database backup.
-2. Restore the previous application release.
-3. Restore compatible database migrations only with the documented migration
-   backup and rollback procedure.
-4. Restore static assets and verify `/healthz/`.
-5. Verify authentication, private report access and account export/deletion.
+## 7. CI/CD & Troubleshooting
 
-## 7. Deployment checklist
-
-- Confirm `DJANGO_ENV=production` and `DEBUG` is false.
-- Confirm an explicit allowed-host and HTTPS trusted-origin configuration.
-- Confirm the secret key and SMTP configuration are in the secret manager.
-- Confirm secure cookies and proxy settings.
-- Confirm HSTS is intentionally enabled only after HTTPS verification.
-- Run `collectstatic` and serve only the static root.
-- Back up the database and private storage.
-- Apply migrations during a controlled maintenance window.
-- Start the production server and verify `/healthz/`.
-- Verify CSP, secure headers and private owner-scoped routes.
-- Monitor safe application logs for 4xx/5xx and security warnings.
+- `.github/workflows/ci.yml` runs on pushes and pull requests to `main`:
+  installs dependencies, executes `manage.py check`, `makemigrations --check --dry-run`,
+  synthetic `check --deploy`, `compileall`, `git diff --check`, and the complete
+  Django test suite.
+- If static assets fail with missing manifest entries in production, re-run
+  `collectstatic --noinput` before restarting Gunicorn.
+- If `/healthz/` returns `503`, inspect `journalctl -u healthiq-gunicorn` for
+  generic database or storage probe warnings.
+- Remember: **these deployment instructions and VPS configs have not been
+  executed against a live server by this repository workflow.**
+- **Synchronous OCR & ML Recommendation:** Report OCR (`RapidOCR`) and ML model
+  training (`scikit-learn`) currently run synchronously inside Gunicorn request
+  workers (bounded by page/size limits, `n_jobs=1`, and soft timeouts). For
+  higher concurrency on a production VPS, offload long OCR/training jobs to an
+  asynchronous worker queue (planned for Phase 14+) and size `GUNICORN_TIMEOUT`
+  and worker counts conservatively.

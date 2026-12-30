@@ -1,0 +1,16 @@
+[Unit]
+Description=HealthIQ PostgreSQL Backup Job
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=healthiq
+Group=healthiq
+EnvironmentFile=/etc/healthiq/healthiq.env
+ExecStart=/srv/healthiq/HealthIQ/venv/bin/python /srv/healthiq/HealthIQ/scripts/backup_postgres.py --backup-dir /var/backups/healthiq/postgres --retention-days 14
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/healthiq

@@ -123,12 +123,20 @@ existing health-record writes are spread across create, update and delete
 paths, avoiding cache storage is the safer privacy choice. No health or
 report content is cached.
 
+### Production Infrastructure Foundation (Phase 12 — Linux VPS, No Docker)
+
+HealthIQ prepares traditional Linux VPS deployment while keeping SQLite as the local development default:
+
+- **Database:** Supports PostgreSQL (`DJANGO_DB_ENGINE=postgresql`, `psycopg[binary]`) with `CONN_MAX_AGE`, `CONN_HEALTH_CHECKS`, SSL mode validation (`disable` rejected in production), and fail-safe `ImproperlyConfigured` checks.
+- **WSGI & Reverse Proxy:** Templates under `deploy/` for **Gunicorn** (`deploy/gunicorn.conf.py`), **systemd** (`deploy/systemd/healthiq-gunicorn.service`, `healthiq-backup.service`/`.timer`), and **Nginx** (`deploy/nginx/healthiq.conf`).
+- **Static Files:** **WhiteNoise** (`CompressedManifestStaticFilesStorage` in production, `CompressedStaticFilesStorage` in dev) with strict separation from private storage.
+- **Backup & Restore:** `HealthIQ/scripts/backup_postgres.py` (timestamped `pg_dump`, SHA-256 manifest, `pg_restore --list`, retention pruning) and `HealthIQ/scripts/restore_postgres.py` (integrity check, explicit `--confirm-target`, `--dry-run`).
+- **CI:** `.github/workflows/ci.yml` runs dependency install, Django checks, migration dry-run, synthetic `check --deploy`, `compileall`, `git diff --check`, and the full Django test suite.
+- **Note:** Deployment configs are prepared and unit-tested locally with synthetic data/mocked binaries; HealthIQ has **not** been deployed to a live server.
+
 ### Production Deployment
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for provider-neutral production setup,
-environment variables, migration backup, static collection, HTTPS/reverse-proxy
-configuration, health monitoring and rollback procedures. `/healthz/` performs
-only a minimal database readiness check and never exposes user or secret data.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Linux VPS setup, PostgreSQL configuration, backup/restore, Gunicorn/Nginx/systemd templates, monitoring, and rollback procedures.
 
 ### Personalized Health Insights & Explainable Analytics (`ai_engine`, `analytics_engine`)
 
@@ -321,7 +329,7 @@ Screenshots are not yet included in this repository. Planned captures:
 - **Offline OCR accuracy:** RapidOCR may misread digits, decimals, or units on skewed, blurry, or low-contrast photos (e.g., reading `g/dL` as `7p/6`). Low-confidence or unrecognized items require manual review.
 - **No automatic clinical interpretation:** HealthIQ does not classify values as normal/abnormal, calculate diagnoses, or replace laboratory reference intervals.
 - **Complex table layouts:** Dual-panel side-by-side lab tables or multi-line wrapped cell text may require manual editing in the review table.
-- **Synchronous processing:** Upload OCR runs inside the web request (bounded by page and wall-clock timeouts) rather than a background task queue.
+- **Synchronous processing:** Upload OCR (`RapidOCR`) and ML training (`scikit-learn`) run inside the web request (bounded by page, size, `n_jobs=1`, and wall-clock limits) rather than a background task queue. For higher-concurrency production hosting, offloading these to an async worker queue is recommended.
 - **Development email backend:** Confirmation emails currently print to the console; production SMTP is not configured.
 - **Google OAuth deferred:** `allauth.socialaccount.providers.google` is listed in `INSTALLED_APPS`, but OAuth flows and credentials are intentionally deferred.
 - **Page-level provenance in explanations:** `ReportExplanationEntry.page_number` remains `None` because stored text is flat; PDF OCR page numbers are surfaced in `ocr_warning`.

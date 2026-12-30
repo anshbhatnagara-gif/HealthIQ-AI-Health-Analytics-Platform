@@ -1,0 +1,29 @@
+[Unit]
+Description=HealthIQ Gunicorn WSGI Application Server
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=notify
+User=healthiq
+Group=www-data
+WorkingDirectory=/srv/healthiq/HealthIQ
+EnvironmentFile=/etc/healthiq/healthiq.env
+RuntimeDirectory=healthiq
+RuntimeDirectoryMode=0750
+ExecStart=/srv/healthiq/HealthIQ/venv/bin/gunicorn config.wsgi:application -c /srv/healthiq/deploy/gunicorn.conf.py
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=35
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/healthiq /run/healthiq
+
+[Install]
+WantedBy=multi-user.target

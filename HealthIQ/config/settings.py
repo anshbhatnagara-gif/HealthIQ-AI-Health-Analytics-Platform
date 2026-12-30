@@ -310,6 +310,85 @@ def _load_environment_settings(environ):
             'timeout': email_timeout,
         }
 
+    # Database configuration: SQLite default for local development, PostgreSQL for production.
+    db_engine = environ.get('DJANGO_DB_ENGINE', 'sqlite').strip().lower()
+    if db_engine not in {'sqlite', 'postgresql', 'postgres'}:
+        raise ImproperlyConfigured(
+            'DJANGO_DB_ENGINE must be set to sqlite or postgresql.'
+        )
+    if db_engine in {'postgresql', 'postgres'}:
+        db_name = environ.get('DJANGO_DB_NAME', '').strip()
+        db_user = environ.get('DJANGO_DB_USER', '').strip()
+        db_password = environ.get('DJANGO_DB_PASSWORD', '')
+        db_host = environ.get('DJANGO_DB_HOST', '').strip()
+        if not db_name or not db_user or not db_password or not db_host:
+            raise ImproperlyConfigured(
+                'DJANGO_DB_NAME, DJANGO_DB_USER, DJANGO_DB_PASSWORD, and '
+                'DJANGO_DB_HOST must all be set when DJANGO_DB_ENGINE=postgresql.'
+            )
+        try:
+            db_port = int(environ.get('DJANGO_DB_PORT', '5432'))
+        except ValueError as error:
+            raise ImproperlyConfigured(
+                'DJANGO_DB_PORT must be an integer between 1 and 65535.'
+            ) from error
+        if not 1 <= db_port <= 65535:
+            raise ImproperlyConfigured(
+                'DJANGO_DB_PORT must be an integer between 1 and 65535.'
+            )
+        db_sslmode = environ.get(
+            'DJANGO_DB_SSLMODE',
+            'require' if is_production else 'prefer',
+        ).strip().lower()
+        allowed_sslmodes = {'disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'}
+        if db_sslmode not in allowed_sslmodes:
+            raise ImproperlyConfigured(
+                'DJANGO_DB_SSLMODE must be one of: ' + ', '.join(sorted(allowed_sslmodes)) + '.'
+            )
+        if is_production and db_sslmode == 'disable':
+            raise ImproperlyConfigured(
+                'DJANGO_DB_SSLMODE cannot be disable in production.'
+            )
+        try:
+            db_conn_max_age = int(environ.get('DJANGO_DB_CONN_MAX_AGE', '60'))
+        except ValueError as error:
+            raise ImproperlyConfigured(
+                'DJANGO_DB_CONN_MAX_AGE must be a non-negative integer.'
+            ) from error
+        if db_conn_max_age < 0:
+            raise ImproperlyConfigured(
+                'DJANGO_DB_CONN_MAX_AGE must be a non-negative integer.'
+            )
+        database_config = {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': db_name,
+            'USER': db_user,
+            'PASSWORD': db_password,
+            'HOST': db_host,
+            'PORT': str(db_port),
+            'CONN_MAX_AGE': db_conn_max_age,
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {
+                'sslmode': db_sslmode,
+                'connect_timeout': 10,
+            },
+        }
+    else:
+        database_config = {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+
+    log_format = environ.get('DJANGO_LOG_FORMAT', 'text').strip().lower()
+    if log_format not in {'text', 'json'}:
+        raise ImproperlyConfigured('DJANGO_LOG_FORMAT must be text or json.')
+    default_log_level = 'DEBUG' if environment == 'development' else 'INFO'
+    log_level = environ.get('DJANGO_LOG_LEVEL', default_log_level).strip().upper()
+    if log_level not in {'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'}:
+        raise ImproperlyConfigured(
+            'DJANGO_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL.'
+        )
+
     return {
         'environment': environment,
         'secret_key': secret_key,
@@ -333,6 +412,9 @@ def _load_environment_settings(environ):
         'x_frame_options': frame_options,
         'default_from_email': default_from_email,
         'mailers': {'default': mailer},
+        'database': database_config,
+        'log_format': log_format,
+        'log_level': log_level,
     }
 
 
@@ -350,7 +432,10 @@ SECURE_SSL_REDIRECT = _environment_settings['secure_ssl_redirect']
 SECURE_PROXY_SSL_HEADER = _environment_settings['secure_proxy_ssl_header']
 REPORT_RETENTION_DAYS = _environment_settings['report_retention_days']
 SESSION_COOKIE_SECURE = _environment_settings['session_cookie_secure']
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SECURE = _environment_settings['csrf_cookie_secure']
+CSRF_COOKIE_SAMESITE = 'Lax'
 SECURE_HSTS_SECONDS = _environment_settings['hsts_seconds']
 SECURE_HSTS_INCLUDE_SUBDOMAINS = _environment_settings['hsts_include_subdomains']
 SECURE_HSTS_PRELOAD = _environment_settings['hsts_preload']
@@ -401,6 +486,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -435,10 +521,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    'default': _environment_settings['database'],
 }
 
 
@@ -512,7 +595,32 @@ STATICFILES_DIRS = [
 ]
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
-ML_MODELS_ROOT = BASE_DIR / 'private_ml_models'
+
+_private_reports_env = os.environ.get('DJANGO_PRIVATE_REPORTS_ROOT', '').strip()
+PRIVATE_REPORTS_ROOT = (
+    Path(_private_reports_env)
+    if _private_reports_env
+    else BASE_DIR / 'private_report_uploads'
+)
+_ml_models_env = os.environ.get('DJANGO_ML_MODELS_ROOT', '').strip()
+ML_MODELS_ROOT = (
+    Path(_ml_models_env)
+    if _ml_models_env
+    else BASE_DIR / 'private_ml_models'
+)
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': (
+            'whitenoise.storage.CompressedManifestStaticFilesStorage'
+            if ENVIRONMENT == 'production'
+            else 'whitenoise.storage.CompressedStaticFilesStorage'
+        ),
+    },
+}
 
 static_root_value = os.environ.get('DJANGO_STATIC_ROOT', 'staticfiles').strip()
 if not static_root_value:
@@ -527,7 +635,7 @@ static_source_resolved = [
     for source in STATICFILES_DIRS
 ]
 media_root_resolved = MEDIA_ROOT.resolve()
-private_report_root_resolved = (BASE_DIR / 'private_report_uploads').resolve()
+private_report_root_resolved = PRIVATE_REPORTS_ROOT.resolve()
 private_ml_root_resolved = ML_MODELS_ROOT.resolve()
 if (
     any(
@@ -553,6 +661,9 @@ if (
 
 # Production-safe operational logging. Health data and report contents should
 # not be interpolated into application log messages.
+_LOG_LEVEL = _environment_settings['log_level']
+_LOG_FORMATTER = 'json' if _environment_settings['log_format'] == 'json' else 'healthiq'
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -566,19 +677,22 @@ LOGGING = {
             'format': '{levelname} {asctime} {name}: {message}',
             'style': '{',
         },
+        'json': {
+            '()': 'config.logging_filters.JsonLogFormatter',
+        },
     },
     'handlers': {
         'console': {
             'class': 'logging.StreamHandler',
-            'formatter': 'healthiq',
+            'formatter': _LOG_FORMATTER,
             'filters': ['redact_sensitive_labels'],
-            'level': 'DEBUG' if ENVIRONMENT == 'development' else 'INFO',
+            'level': _LOG_LEVEL,
         },
     },
     'loggers': {
         'django': {
             'handlers': ['console'],
-            'level': 'DEBUG' if ENVIRONMENT == 'development' else 'INFO',
+            'level': _LOG_LEVEL,
             'propagate': False,
         },
         'django.request': {
@@ -593,7 +707,7 @@ LOGGING = {
         },
         'HealthIQ': {
             'handlers': ['console'],
-            'level': 'DEBUG' if ENVIRONMENT == 'development' else 'INFO',
+            'level': _LOG_LEVEL,
             'propagate': False,
         },
     },

@@ -109,10 +109,20 @@ Extensions and client-supplied MIME types are **never** trusted alone:
 
 ---
 
-## 9. Known Security & Operational Limitations
+## 9. Production Infrastructure Security (Phase 12)
+
+- **Database Security:** PostgreSQL requires explicit credentials via environment variables (`DJANGO_DB_NAME`, `DJANGO_DB_USER`, `DJANGO_DB_PASSWORD`, `DJANGO_DB_HOST`) and rejects `DJANGO_DB_SSLMODE=disable` in production.
+- **Cookie & Transport Hardening:** `SESSION_COOKIE_HTTPONLY=True`, `SESSION_COOKIE_SAMESITE='Lax'`, `CSRF_COOKIE_SAMESITE='Lax'`, mandatory secure cookies and HTTPS redirects in production, optional incremental HSTS, and strict `SECURE_CSP`.
+- **Log Redaction:** `RedactingFilter` scrubs passwords, bearer tokens, secret keys, `DJANGO_DB_PASSWORD`, `PGPASSWORD`, and embedded database URL passwords in both text and JSON log formats. Gunicorn access logs omit query strings.
+- **Backup Security:** `backup_postgres.py` passes passwords only via child process env (`PGPASSWORD`), uses `shell=False`, creates `0600` files inside `0700` directories, verifies SHA-256 + `pg_restore --list`, and `restore_postgres.py` requires exact `--confirm-target` confirmation.
+- **Private Storage Isolation:** `DJANGO_PRIVATE_REPORTS_ROOT` and `DJANGO_ML_MODELS_ROOT` allow moving private artifacts outside the app directory on Linux VPS; `config/settings.py` blocks overlaps with `STATIC_ROOT` / `MEDIA_ROOT`, and `deploy/nginx/healthiq.conf` explicitly denies private storage paths and dotfiles.
+
+---
+
+## 10. Known Security & Operational Limitations
 
 - **Profile Photos in `MEDIA_ROOT`:** Unlike medical reports, `User.profile_photo` uses Django's default `MEDIA_ROOT` (served via `static()` when `DEBUG=True`). Do not upload sensitive medical documents as profile photos.
-- **Synchronous OCR & Thread Timeouts:** A hung native ONNX C++ inference call stops waiting at `OcrTimeoutError`, though Python cannot forcibly terminate the underlying worker thread.
+- **Synchronous OCR & ML Worker Bounds:** A hung native ONNX C++ inference call stops waiting at `OcrTimeoutError`, though Python cannot forcibly terminate the underlying worker thread; ML training bounds `n_jobs=1`, `5,000` observations, and a `30s` soft timeout. Async worker isolation is recommended for high-concurrency production.
 - **Development Defaults:** `DJANGO_ENV` defaults to `development`, `DEBUG` defaults to `True`, `DATABASES` uses SQLite, and email uses `console.EmailBackend`. Production deployments must set `DJANGO_ENV=production`, explicit `DJANGO_ALLOWED_HOSTS`, a valid secret key, secure HTTPS termination, a real mail backend, and a production WSGI/ASGI server. HSTS should be enabled only after all HTTPS and subdomain behavior is verified.
 - **CSP style exception:** Plotly's client-side chart rendering uses inline style attributes; the policy permits inline styles for this reason while keeping executable scripts restricted to same-origin files.
 - **No Automatic Malware Scanning:** HealthIQ performs format/structural validation and avoids executing uploaded content, but does not integrate an antivirus engine (e.g., ClamAV).

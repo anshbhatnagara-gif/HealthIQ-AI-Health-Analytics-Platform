@@ -75,8 +75,14 @@ def delete_storage_file(storage: FileSystemStorage, name: str) -> bool:
 @deconstructible
 class PrivateReportStorage(FileSystemStorage):
     def __init__(self):
+        configured = getattr(settings, 'PRIVATE_REPORTS_ROOT', None)
+        location = (
+            Path(configured)
+            if configured is not None
+            else Path(settings.BASE_DIR) / 'private_report_uploads'
+        )
         super().__init__(
-            location=Path(settings.BASE_DIR) / 'private_report_uploads',
+            location=location,
             file_permissions_mode=0o600,
             directory_permissions_mode=0o700,
         )

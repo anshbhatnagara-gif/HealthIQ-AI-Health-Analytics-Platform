@@ -66,14 +66,19 @@ HealthIQ performs all OCR and document parsing **locally on-device** with zero e
   - `health_records.js`: Dynamic form field toggling by record type.
   - `analytics_dashboard.js`: Reads `json_script` payloads and renders interactive Plotly charts.
 
-## Production Operations
+## Production Infrastructure & Operations (Phase 12 — No Docker)
 
-- Django console logging with a credential-label redaction filter.
-- `GET /healthz/` minimal database readiness endpoint.
-- Generic custom 400/403/404/500 templates.
-- WSGI (`config.wsgi:application`) and ASGI (`config.asgi:application`) entry points.
-- Provider-neutral static collection and reverse-proxy guidance in [DEPLOYMENT.md](DEPLOYMENT.md).
-- **Local Plotly.js Bundle:** Plotly.js is supplied from the installed Python package's `package_data` directory and collected as a same-origin static asset. No external Plotly CDN is required.
+| Library / Tool | Version | Role |
+|---|---|---|
+| **psycopg[binary]** | `3.3.11` | Production PostgreSQL database adapter (SQLite remains default in local dev) |
+| **gunicorn** | `27.0.1` | Production WSGI HTTP server (`deploy/gunicorn.conf.py`) |
+| **whitenoise** | `6.12.0` | Static asset compression and manifest storage (`CompressedManifestStaticFilesStorage` in production) |
+| **GitHub Actions** | Workflow | Automated CI (`.github/workflows/ci.yml`) |
+| **Nginx & systemd** | Templates | Reverse proxy, TLS termination, and hardened service/backup timer units (`deploy/`) |
+
+- Console/structured JSON logging (`DJANGO_LOG_FORMAT=text|json`) with extended credential redaction (`RedactingFilter`).
+- `GET /healthz/` database + essential private storage probe returning generic `ok`/`degraded` status.
+- PostgreSQL backup/restore CLI utilities (`HealthIQ/scripts/backup_postgres.py`, `restore_postgres.py`).
 
 ---
 
