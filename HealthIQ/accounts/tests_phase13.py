@@ -122,7 +122,7 @@ class Phase13EndToEndQATests(TestCase):
             {
                 'height_cm': '175.0',
                 'weight_kg': '70.0',
-                'blood_group': 'O+',
+                'blood_group': 'o_positive',
                 'csrfmiddlewaretoken': hp_resp.cookies['csrftoken'].value,
             },
             follow=True,
